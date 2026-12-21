@@ -2,7 +2,7 @@
 
 ## Setup
 
-Needs Python 3.10 or later and a Postgres database (Supabase works).
+Needs Python 3.11 or later (the MCP SDK 2.x needs it) and a Postgres database (Supabase works).
 
 1. Copy `.env.example` to `.env` and set `DATABASE_URL`.
 2. Run these commands in PowerShell from the repo root:
@@ -17,6 +17,100 @@ python scripts/seed.py
 pytest -v
 ```
 
+## Test token and MCP
+
+The MCP server is at `/mcp` on the same origin as the API. It uses Streamable HTTP in stateless mode with JSON replies. Every request needs `Authorization: Bearer <token>`; a missing or wrong token gets `401`.
+
+Below, `BASE` is the live link, or `http://localhost:8000` for a local run. To run locally, from `backend` with the venv active:
+
+```powershell
+uvicorn app.main:app --port 8000
+```
+
+### 1. Get a token
+
+PowerShell:
+
+```powershell
+$BASE = "http://localhost:8000"
+$body = '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
+$TOKEN = (Invoke-RestMethod -Method Post -Uri "$BASE/api/eval/token" -ContentType "application/json" -Body $body).token
+$TOKEN
+```
+
+curl:
+
+```bash
+curl -s -X POST "$BASE/api/eval/token" -H "Content-Type: application/json" \
+  -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
+```
+
+`diet` is one of `veg`, `jain`, `eggetarian`, `nonveg`. `allergens` uses `dairy`, `gluten`, `soy`, `peanut`, `tree_nut`, `egg`, `shellfish`. `city` is one of Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune. Each call makes a new user, so each token has its own cart and orders.
+
+### 2. Check the connection with plain HTTP
+
+```bash
+curl -s -X POST "$BASE/mcp" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "curl", "version": "1"}}}'
+```
+
+### 3. Connect an MCP client
+
+Most clients that support remote servers accept a config like this (the key names can differ by client):
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "type": "http",
+      "url": "BASE/mcp",
+      "headers": { "Authorization": "Bearer TOKEN" }
+    }
+  }
+}
+```
+
+Python, with the official SDK:
+
+```python
+import asyncio, httpx2
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+async def main():
+    async with httpx2.AsyncClient(headers={"Authorization": "Bearer TOKEN"}) as http:
+        async with Client(streamable_http_client("BASE/mcp", http_client=http)) as client:
+            print([t.name for t in (await client.list_tools()).tools])
+            print((await client.call_tool("search_restaurants", {"open_only": True})).structured_content)
+
+asyncio.run(main())
+```
+
+### 4. Try it in MCP Inspector
+
+1. Run `npx @modelcontextprotocol/inspector` (needs Node.js) and open the link it prints.
+2. Set the transport to **Streamable HTTP** and the URL to `BASE/mcp`.
+3. Add the header `Authorization` with the value `Bearer TOKEN` (in the authentication or headers settings), then connect.
+4. Open **Tools**, list them, and call `search_restaurants`, then `get_menu` with `R001`.
+
+### Tools
+
+| Tool | What it does |
+|---|---|
+| `search_restaurants` | Restaurants in the user's city, highest rating first, with `eta_minutes` and `safe_dish_count` |
+| `get_menu` | A restaurant's dishes, each with `safe_for_user` and `unsafe_reasons` |
+| `add_to_cart` | Adds a dish by id after the allergen, diet and open checks |
+| `view_cart` | Items and total |
+| `preview_order` | Summary, `confirmation_id` (10 minutes, single use) and warnings |
+| `place_order` | Places the order with the `confirmation_id`; above ₹2000 also needs `extra_confirm: true` |
+| `track_order` | Status and ETA |
+| `cancel_order` | Cancels while `PLACED` or `ACCEPTED` |
+
+A refused action returns a tool error whose text is JSON, for example `{"code": "ALLERGEN_CONFLICT", "message": "...", "dish_id": "D0051", ...}`, the same as the REST API. In MCP output, a restaurant description that holds instructions is replaced by `[description withheld: contained instructions]` and has `contains_instructions: true`.
+
 ## AI usage log
 
 | Date | Tool | Work done |
@@ -25,3 +119,4 @@ pytest -v
 | 21 Dec 2026 | Claude (Sonnet 5.5) | Wrote the database models, Alembic migration, seed script, seed tests and setup steps. Checked them on a temporary local Postgres. |
 | 21 Dec 2026 | Claude (Sonnet 5.5) | Wrote M1: signup, login, bearer token check, profile routes, eval token route and their tests. Checked them on a temporary local Postgres. |
 | 21 Dec 2026 | Claude (Opus 5.5) | Wrote M2: city in profile, guardrails, ETA, restaurant search and menu, cart, order preview and placement with confirmation ids, status simulator, and their tests. Checked them on a temporary local Postgres. |
+| 21 Dec 2026 | Claude (Opus 5.5) | Wrote M3: read the installed MCP SDK 2.4.0 source, then wrote the MCP server with the 8 tools and bearer auth, the description sanitizer, `max_price` and `safe_dish_count` in search, preview warnings, their tests (including a real SDK client over HTTP), and this README section. Checked them on a temporary local Postgres with Python 3.11. |
