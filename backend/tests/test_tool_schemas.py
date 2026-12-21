@@ -59,3 +59,9 @@ def test_error_guidance_moved_to_the_prompt_once():
 def test_prompt_explains_empty_searches_from_the_hint():
     assert "no_results_hint.reason" in SYSTEM_PROMPT and "unavailable" in SYSTEM_PROMPT
     assert "no_results_hint" in LLM_DESCRIPTIONS["search_restaurants"]
+
+
+def test_prompt_says_which_option_was_chosen_and_keeps_one_question_rule():
+    assert "best match" in SYSTEM_PROMPT and "up to two alternatives" in SYSTEM_PROMPT
+    assert "exactly ONE short clarifying question" in SYSTEM_PROMPT
+    assert len(SYSTEM_PROMPT.split()) < 390  # margin under the 400 limit
