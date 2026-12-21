@@ -1,0 +1,248 @@
+"""LLM access: one small client for OpenAI-compatible chat completions, and a router that
+falls back from one provider to the next.
+
+Gemini and Groq both serve the OpenAI chat completions shape, so one class covers both.
+Streaming uses server-sent events; text arrives as deltas and tool calls arrive in pieces.
+"""
+
+import json
+import re
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import anyio
+import httpx
+
+from app.config import settings
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: str  # JSON text, as the model wrote it
+    extra: dict[str, Any] = field(default_factory=dict)  # other fields (e.g. Gemini thought signatures), sent back unchanged
+
+    def to_message(self) -> dict[str, Any]:
+        return {"id": self.id, "type": "function", "function": {"name": self.name, "arguments": self.arguments}, **self.extra}
+
+
+@dataclass
+class Completion:
+    text: str
+    tool_calls: list[ToolCall]
+    provider: str
+    model: str
+    input_tokens: int | None
+    output_tokens: int | None
+    latency_ms: int
+
+
+@dataclass
+class CallRecord:
+    provider: str
+    model: str
+    status: str  # ok or error
+    latency_ms: int
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cost: float = 0.0
+    error_kind: str | None = None
+
+
+class LLMError(Exception):
+    """kind: rate_limit, server, timeout, network, client or config."""
+
+    def __init__(self, kind: str, message: str, status: int | None = None, retry_after: float | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.status = status
+        self.retry_after = retry_after
+
+
+def _retry_after(headers: httpx.Headers, body: str) -> float | None:
+    value = headers.get("retry-after")
+    if value:
+        try:
+            return float(value)
+        except ValueError:
+            pass
+    match = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', body)  # Gemini puts it in the error body
+    return float(match.group(1)) if match else None
+
+
+def error_from_response(status: int, headers: httpx.Headers, body: str) -> LLMError:
+    short = body[:300]
+    if status == 429:
+        return LLMError("rate_limit", f"429 rate limited: {short}", status, _retry_after(headers, body))
+    if status >= 500:
+        return LLMError("server", f"{status} server error: {short}", status)
+    return LLMError("client", f"{status} request refused: {short}", status)
+
+
+class OpenAICompatProvider:
+    def __init__(
+        self,
+        name: str,
+        base_url: str,
+        api_key: str,
+        model: str,
+        timeout: float = 30,
+        transport: httpx.AsyncBaseTransport | None = None,  # tests pass a mock transport
+    ) -> None:
+        self.name = name
+        self.base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self.model = model
+        self.timeout = timeout
+        self._transport = transport
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=httpx.Timeout(self.timeout, connect=10), transport=self._transport)
+
+    async def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> AsyncIterator[str | Completion]:
+        """Yield text deltas, then one Completion. Raises LLMError."""
+        if not self._api_key or not self.model:
+            raise LLMError("config", f"{self.name} has no API key or model set")
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        started = time.monotonic()
+        text: list[str] = []
+        calls: dict[int, dict[str, Any]] = {}
+        usage: dict[str, Any] = {}
+        try:
+            async with self._client() as client:
+                async with client.stream("POST", f"{self.base_url}/chat/completions", headers=headers, json=body) as response:
+                    if response.status_code != 200:
+                        raw = (await response.aread()).decode(errors="replace")
+                        raise error_from_response(response.status_code, response.headers, raw)
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        chunk = json.loads(data)
+                        usage = chunk.get("usage") or usage
+                        for choice in chunk.get("choices") or []:
+                            delta = choice.get("delta") or {}
+                            if delta.get("content"):
+                                text.append(delta["content"])
+                                yield delta["content"]
+                            for piece in delta.get("tool_calls") or []:
+                                _merge_tool_call(calls, piece)
+        except httpx.TimeoutException as error:
+            raise LLMError("timeout", f"{self.name} timed out") from error
+        except httpx.TransportError as error:
+            raise LLMError("network", f"{self.name} network error: {type(error).__name__}") from error
+        tool_calls = [
+            ToolCall(id=c["id"] or f"call_{i}", name=c["name"], arguments=c["arguments"] or "{}", extra=c["extra"])
+            for i, c in sorted(calls.items())
+        ]
+        yield Completion(
+            text="".join(text),
+            tool_calls=tool_calls,
+            provider=self.name,
+            model=self.model,
+            input_tokens=usage.get("prompt_tokens"),
+            output_tokens=usage.get("completion_tokens"),
+            latency_ms=int((time.monotonic() - started) * 1000),
+        )
+
+
+def _merge_tool_call(calls: dict[int, dict[str, Any]], piece: dict[str, Any]) -> None:
+    """Tool calls stream in pieces keyed by index. Some providers send the whole call at once and no index."""
+    index = piece.get("index")
+    if index is None:
+        same_id = [i for i, c in calls.items() if piece.get("id") and c["id"] == piece.get("id")]
+        index = same_id[0] if same_id else len(calls)
+    entry = calls.setdefault(index, {"id": None, "name": "", "arguments": "", "extra": {}})
+    if piece.get("id"):
+        entry["id"] = piece["id"]
+    function = piece.get("function") or {}
+    if function.get("name") and not entry["name"]:
+        entry["name"] = function["name"]
+    if function.get("arguments"):
+        entry["arguments"] += function["arguments"]
+    for key, value in piece.items():
+        if key not in ("index", "id", "type", "function"):
+            entry["extra"][key] = value
+
+
+Sleep = Callable[[float], Awaitable[None]]
+
+
+class LLMRouter:
+    """Tries providers in order. On 429: waits for retry-after (at most max_wait seconds) and tries the
+    same provider once more, then moves on. On 5xx, timeout or network error: moves on at once.
+    A provider with no key or model is skipped. A 4xx other than 429 stops (it is a request problem)."""
+
+    def __init__(self, providers: list, *, sleep: Sleep = anyio.sleep, max_wait: float | None = None,
+                 price_in: float | None = None, price_out: float | None = None) -> None:
+        self.providers = providers
+        self.sleep = sleep
+        self.max_wait = settings.llm_max_retry_wait_seconds if max_wait is None else max_wait
+        self.price_in = settings.llm_price_input_per_million if price_in is None else price_in
+        self.price_out = settings.llm_price_output_per_million if price_out is None else price_out
+
+    def _cost(self, completion: Completion) -> float:
+        return ((completion.input_tokens or 0) * self.price_in + (completion.output_tokens or 0) * self.price_out) / 1e6
+
+    async def stream(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], record: Callable[[CallRecord], Awaitable[None]]
+    ) -> AsyncIterator[str | Completion]:
+        last: LLMError | None = None
+        for provider in self.providers:
+            waited = False
+            while True:
+                started = time.monotonic()
+                sent_text = False
+                try:
+                    async for item in provider.stream(messages, tools):
+                        if isinstance(item, Completion):
+                            await record(CallRecord(
+                                provider.name, provider.model, "ok", item.latency_ms,
+                                item.input_tokens, item.output_tokens, self._cost(item),
+                            ))
+                            yield item
+                            return
+                        sent_text = True
+                        yield item
+                except LLMError as error:
+                    last = error
+                    if error.kind != "config":
+                        latency = int((time.monotonic() - started) * 1000)
+                        await record(CallRecord(provider.name, provider.model, "error", latency, error_kind=error.kind))
+                    if sent_text or error.kind == "client":
+                        raise  # part of the answer is already on screen, or the request itself is wrong
+                    if error.kind == "rate_limit" and not waited and error.retry_after is not None:
+                        waited = True
+                        await self.sleep(min(error.retry_after, self.max_wait))
+                        continue
+                    break  # next provider
+        raise last or LLMError("config", "No LLM provider is configured")
+
+
+def build_router() -> LLMRouter:
+    timeout = settings.llm_timeout_seconds
+    return LLMRouter([
+        OpenAICompatProvider("gemini", settings.gemini_base_url, settings.gemini_api_key.get_secret_value(),
+                             settings.gemini_model, timeout),
+        OpenAICompatProvider("groq", settings.groq_base_url, settings.groq_api_key.get_secret_value(),
+                             settings.groq_model, timeout),
+    ])
+
+
+def get_llm_router() -> LLMRouter:
+    """FastAPI dependency; tests override it with a scripted provider."""
+    return build_router()
