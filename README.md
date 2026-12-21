@@ -94,9 +94,11 @@ asyncio.run(main())
 1. Run `npx @modelcontextprotocol/inspector` (needs Node.js) and open the link it prints.
 2. Set the transport to **Streamable HTTP** and the URL to `BASE/mcp`.
 3. Add the header `Authorization` with the value `Bearer TOKEN` (in the authentication or headers settings), then connect.
-4. Open **Tools**, list them, and call `search_restaurants`, then `get_menu` with `R001`.
+4. Open **Tools**, list the 11 tools, and call `search_restaurants`, then `get_menu` with `R001`.
 
 ### Tools
+
+The server has 11 tools. The first 8 are the required ones; their names and behaviour follow the brief. The last 3 are extra tools that change the cart, so an agent can handle edits such as "make it two" or "remove the paneer".
 
 | Tool | What it does |
 |---|---|
@@ -108,6 +110,11 @@ asyncio.run(main())
 | `place_order` | Places the order with the `confirmation_id`; above ₹2000 also needs `extra_confirm: true` |
 | `track_order` | Status and ETA |
 | `cancel_order` | Cancels while `PLACED` or `ACCEPTED` |
+| `update_cart_item` (extra) | Sets a dish's quantity, 1 to 20; a higher quantity runs the allergen, diet and open checks again |
+| `remove_from_cart` (extra) | Removes one dish |
+| `clear_cart` (extra) | Removes every item |
+
+Any cart change voids the old `confirmation_id`, so call `preview_order` again before `place_order`.
 
 A refused action returns a tool error whose text is JSON, for example `{"code": "ALLERGEN_CONFLICT", "message": "...", "dish_id": "D0051", ...}`, the same as the REST API. In MCP output, a restaurant description that holds instructions is replaced by `[description withheld: contained instructions]` and has `contains_instructions: true`.
 
@@ -120,3 +127,4 @@ A refused action returns a tool error whose text is JSON, for example `{"code": 
 | 21 Dec 2026 | Claude (Sonnet 5.5) | Wrote M1: signup, login, bearer token check, profile routes, eval token route and their tests. Checked them on a temporary local Postgres. |
 | 21 Dec 2026 | Claude (Opus 5.5) | Wrote M2: city in profile, guardrails, ETA, restaurant search and menu, cart, order preview and placement with confirmation ids, status simulator, and their tests. Checked them on a temporary local Postgres. |
 | 21 Dec 2026 | Claude (Opus 5.5) | Wrote M3: read the installed MCP SDK 2.4.0 source, then wrote the MCP server with the 8 tools and bearer auth, the description sanitizer, `max_price` and `safe_dish_count` in search, preview warnings, their tests (including a real SDK client over HTTP), and this README section. Checked them on a temporary local Postgres with Python 3.11. |
+| 21 Dec 2026 | Claude (Opus 5.5) | Added the `update_cart_item`, `remove_from_cart` and `clear_cart` MCP tools, changed the `track_order` hint, found that a higher cart quantity skipped the guardrails and fixed it in the cart service, and wrote the tests and README changes. |
