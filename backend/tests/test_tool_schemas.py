@@ -54,3 +54,8 @@ def test_error_guidance_moved_to_the_prompt_once():
     for code in ("ALLERGEN_CONFLICT", "DIFFERENT_RESTAURANT", "CART_CHANGED", "EXTRA_CONFIRMATION_REQUIRED"):
         assert code in SYSTEM_PROMPT
     assert len(SYSTEM_PROMPT.split()) < 400
+
+
+def test_prompt_explains_empty_searches_from_the_hint():
+    assert "no_results_hint.reason" in SYSTEM_PROMPT and "unavailable" in SYSTEM_PROMPT
+    assert "no_results_hint" in LLM_DESCRIPTIONS["search_restaurants"]
