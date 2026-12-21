@@ -15,21 +15,21 @@ export function AppHeader({ children }: { children?: React.ReactNode }) {
   return (
     <header className="flex items-center gap-2 border-b border-stone-200 bg-white px-3 py-2">
       {children}
-      <Link href="/chat" className="mr-auto text-lg font-bold text-orange-800">
+      <Link href="/chat" className="mr-auto whitespace-nowrap text-base font-bold text-orange-800 sm:text-lg">
         Twiggy Genie
       </Link>
-      <nav aria-label="Main" className="flex items-center gap-1 text-sm">
+      <nav aria-label="Main" className="flex items-center gap-0.5 whitespace-nowrap text-sm sm:gap-1">
         {LINKS.map((link) => (
           <Link
             key={link.href}
             href={link.href}
             aria-current={pathname === link.href ? "page" : undefined}
-            className={`rounded px-2 py-1 hover:bg-stone-100 ${pathname === link.href ? "font-semibold text-orange-800" : "text-stone-700"}`}
+            className={`rounded px-1.5 py-1 hover:bg-stone-100 sm:px-2 ${pathname === link.href ? "font-semibold text-orange-800" : "text-stone-700"}`}
           >
             {link.label}
           </Link>
         ))}
-        <button type="button" onClick={goToLogin} className="rounded px-2 py-1 text-stone-700 hover:bg-stone-100">
+        <button type="button" onClick={goToLogin} className="rounded px-1.5 py-1 text-stone-700 hover:bg-stone-100 sm:px-2">
           Log out
         </button>
       </nav>

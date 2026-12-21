@@ -62,7 +62,8 @@ def summarize(name: str, outcome: ToolOutcome) -> str:
         safe = sum(1 for d in dishes if d.get("safe_for_user"))
         return f"{len(dishes)} dishes from {data.get('restaurant', {}).get('name')}, {safe} safe for the user"
     if name in CART_RESULT_TOOLS:
-        return f"Cart: {data.get('item_count', 0)} items, ₹{data.get('total', 0)}"
+        count = data.get("item_count", 0)
+        return f"Cart: {count} item{'' if count == 1 else 's'}, ₹{data.get('total', 0)}"
     if name == "preview_order":
         return f"Preview: ₹{data.get('total')}, about {data.get('eta_minutes')} min, waiting for the user's yes"
     if name in ("place_order", "track_order", "cancel_order"):

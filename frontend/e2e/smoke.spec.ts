@@ -18,7 +18,7 @@ test("sign up, chat, see the tool trace and the cart update", async ({ page }) =
   // the tool trace: readable name and result summary
   const trace = page.getByRole("button", { name: /Adding to cart/ });
   await expect(trace).toBeVisible();
-  await expect(trace).toContainText("Cart: 1 items, ₹343");
+  await expect(trace).toContainText("Cart: 1 item, ₹343");
   // the streamed answer
   await expect(page.getByText("Added one Mysore Masala Dosa to your cart.")).toBeVisible();
   // the cart panel, updated from the cart event
@@ -31,6 +31,6 @@ test("sign up, chat, see the tool trace and the cart update", async ({ page }) =
   // the new conversation is in the sidebar and in the URL
   await expect(page).toHaveURL(/\/chat\?c=\d+/);
   await expect(
-    page.getByRole("navigation", { name: "Conversations" }).getByRole("button", { name: "Add a masala dosa please" }),
+    page.getByRole("navigation", { name: "Conversations" }).getByRole("button", { name: "Add a masala dosa please", exact: true }),
   ).toBeVisible();
 });
