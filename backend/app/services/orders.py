@@ -45,6 +45,7 @@ class PreviewOut(BaseModel):
     budget: int
     budget_warning: str | None
     requires_extra_confirmation: bool
+    warnings: list[str]  # budget and extra-confirmation notes, ready to show to the user
     extra_confirmation_threshold: int = EXTRA_CONFIRMATION_THRESHOLD
 
 
@@ -124,6 +125,13 @@ def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
     session.add(confirmation)
     session.commit()
     budget = checked.profile.default_budget
+    over_budget = budget_warning(checked.total, budget)
+    extra = needs_extra_confirmation(checked.total)
+    warnings = [over_budget] if over_budget else []
+    if extra:
+        warnings.append(
+            f"Total is above ₹{EXTRA_CONFIRMATION_THRESHOLD}. The user must agree a second time before ordering."
+        )
     return PreviewOut(
         confirmation_id=confirmation.id,
         expires_at=confirmation.expires_at,
@@ -133,8 +141,9 @@ def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
         total=checked.total,
         eta_minutes=checked.eta_minutes,
         budget=budget,
-        budget_warning=budget_warning(checked.total, budget),
-        requires_extra_confirmation=needs_extra_confirmation(checked.total),
+        budget_warning=over_budget,
+        requires_extra_confirmation=extra,
+        warnings=warnings,
     )
 
 

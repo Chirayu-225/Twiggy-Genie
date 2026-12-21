@@ -23,12 +23,13 @@ def search_restaurants(
     max_price_band: int | None = Query(None, ge=1, le=4),
     max_eta: int | None = Query(None, ge=1),
     open_only: bool = False,
+    max_price: int | None = Query(None, ge=1),
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> list[service.RestaurantOut]:
     return service.search_restaurants(
         session, user, city=city, cuisine=cuisine, veg=veg, min_rating=min_rating,
-        max_price_band=max_price_band, max_eta=max_eta, open_only=open_only,
+        max_price_band=max_price_band, max_eta=max_eta, open_only=open_only, max_price=max_price,
     )
 
 

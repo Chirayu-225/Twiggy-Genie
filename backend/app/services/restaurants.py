@@ -24,6 +24,9 @@ class RestaurantOut(BaseModel):
     open_hours: str
     is_open: bool
     eta_minutes: int
+    safe_dish_count: int = Field(
+        description="Dishes that match the dish filters (veg, max_price) and are safe for the user's diet and allergens"
+    )
     description: str = Field(description=UNTRUSTED)
 
 
@@ -54,7 +57,9 @@ def _average_prep():
     )
 
 
-def _restaurant_out(restaurant: Restaurant, avg_prep, centre: tuple[float, float]) -> RestaurantOut:
+def _restaurant_out(
+    restaurant: Restaurant, avg_prep, centre: tuple[float, float], safe_dish_count: int
+) -> RestaurantOut:
     km = haversine_km(centre[0], centre[1], restaurant.lat, restaurant.lng)
     return RestaurantOut(
         id=restaurant.id,
@@ -66,6 +71,7 @@ def _restaurant_out(restaurant: Restaurant, avg_prep, centre: tuple[float, float
         open_hours=restaurant.open_hours,
         is_open=restaurant.is_open,
         eta_minutes=listing_eta(float(avg_prep), km),
+        safe_dish_count=safe_dish_count,
         description=restaurant.description,
     )
 
@@ -81,9 +87,12 @@ def search_restaurants(
     max_price_band: int | None = None,
     max_eta: int | None = None,
     open_only: bool = False,
+    max_price: int | None = None,
 ) -> list[RestaurantOut]:
     """Restaurants in one city (default: the user's), highest rating first.
-    Closed restaurants stay in the list with is_open false unless open_only is set."""
+    Closed restaurants stay in the list with is_open false unless open_only is set.
+    max_price keeps restaurants with at least one dish at or under that price that is safe
+    for the user. safe_dish_count counts dishes that pass the dish filters and are safe."""
     target = user.city if city is None else canonical_city(session, city)
     if target is None:
         raise CommerceError(422, "UNKNOWN_CITY", f"Unknown city: {city}")
@@ -105,8 +114,20 @@ def search_restaurants(
     if open_only:
         query = query.where(Restaurant.is_open.is_(True))
     query = query.order_by(Restaurant.rating.desc(), Restaurant.id)
+    rows = session.execute(query).all()
+    profile = load_profile(session, user)
+    safe_counts = dict.fromkeys((r.id for r, _ in rows), 0)
+    for dish in session.scalars(select(Dish).where(Dish.restaurant_id.in_(list(safe_counts)))):
+        if veg and dish.veg_type != "veg":
+            continue
+        if max_price is not None and dish.price > max_price:
+            continue
+        if not dish_problems(dish, profile.diet, profile.allergens):
+            safe_counts[dish.restaurant_id] += 1
     centre = city_centre(session, user.city)
-    results = [_restaurant_out(r, avg_prep, centre) for r, avg_prep in session.execute(query)]
+    results = [_restaurant_out(r, avg_prep, centre, safe_counts[r.id]) for r, avg_prep in rows]
+    if max_price is not None:
+        results = [r for r in results if r.safe_dish_count > 0]
     if max_eta is not None:
         results = [r for r in results if r.eta_minutes <= max_eta]
     return results
@@ -164,4 +185,5 @@ def get_menu(
             )
         )
     centre = city_centre(session, user.city)
-    return MenuOut(restaurant=_restaurant_out(restaurant, avg_prep, centre), dishes=dishes)
+    safe_count = sum(d.safe_for_user for d in dishes)
+    return MenuOut(restaurant=_restaurant_out(restaurant, avg_prep, centre, safe_count), dishes=dishes)
