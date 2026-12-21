@@ -248,7 +248,8 @@ async def place_order(
 
 
 @mcp.tool(
-    annotations=READ_ONLY,
+    # Not read-only: reading works out the simulated status and saves it. Calling it again changes nothing more.
+    annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
     description=(
         "Status and ETA of one of the user's orders. Status runs PLACED, ACCEPTED, PREPARING, "
         "OUT_FOR_DELIVERY, DELIVERED (or CANCELLED). Errors: ORDER_NOT_FOUND -> the id is wrong or not this user's."
