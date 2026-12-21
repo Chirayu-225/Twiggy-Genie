@@ -17,19 +17,26 @@ class Settings(BaseSettings):
 
     # LLM providers (OpenAI-compatible chat completions). SecretStr keeps keys out of logs and reprs.
     gemini_api_key: SecretStr = SecretStr("")
-    gemini_model: str = ""
+    gemini_models: str = ""  # comma list, highest priority first
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
     groq_api_key: SecretStr = SecretStr("")
-    groq_model: str = ""
+    groq_models: str = ""  # comma list, tried after every Gemini model
     groq_base_url: str = "https://api.groq.com/openai/v1"
-    llm_timeout_seconds: float = 30
-    llm_max_retry_wait_seconds: float = 20
+    llm_connect_timeout_seconds: float = 8
+    llm_first_byte_timeout_seconds: float = 45
+    llm_default_cooldown_seconds: float = 60  # when a 429/5xx/timeout gives no retry-after
+    llm_max_cooldown_seconds: float = 900
+    llm_last_model_max_wait_seconds: float = 5
     llm_price_input_per_million: float = 0  # free tiers cost 0
     llm_price_output_per_million: float = 0
 
     # Genie agent
     mcp_internal_url: str = "http://localhost:8000/mcp"
     agent_max_steps: int = 8
+
+    @staticmethod
+    def model_list(value: str) -> list[str]:
+        return [m.strip() for m in value.split(",") if m.strip()]
 
     @property
     def sqlalchemy_url(self) -> str:

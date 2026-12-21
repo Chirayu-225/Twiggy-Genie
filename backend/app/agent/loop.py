@@ -98,7 +98,8 @@ class Agent:
                     {"role": "user", "content": message}]
         await in_thread(store.add_message, self.conversation_id, turn, "user", message)
 
-        usage = {"llm_calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0, "cost": 0.0, "providers": []}
+        usage = {"llm_calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0, "cost": 0.0,
+                 "providers": [], "provider": None, "model": None}
 
         async def record(call: CallRecord) -> None:
             usage["llm_calls"] += 1
@@ -107,6 +108,8 @@ class Agent:
             usage["latency_ms"] += call.latency_ms
             usage["cost"] += call.cost
             usage["providers"].append(f"{call.provider}:{call.model}:{call.status}")
+            if call.status == "ok":  # the model that really answered (the last one, if several calls)
+                usage["provider"], usage["model"] = call.provider, call.model
             await in_thread(store.add_llm_call, self.conversation_id, turn, call)
 
         steps = 0

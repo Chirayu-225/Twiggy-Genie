@@ -87,72 +87,180 @@ def test_timeout_and_missing_config():
     assert error.value.kind == "config"
 
 
-class Fake:
-    def __init__(self, name, outcomes):
-        self.name, self.model, self.outcomes, self.calls = name, f"{name}-model", list(outcomes), 0
-
-    async def stream(self, messages, tools):
-        self.calls += 1
-        outcome = self.outcomes.pop(0)
-        if isinstance(outcome, LLMError):
-            raise outcome
-        yield outcome
-        yield Completion(outcome, [], self.name, self.model, 3, 2, 5)
+def test_timeouts_are_8s_connect_and_45s_first_byte():
+    timeout = provider(lambda request: httpx.Response(200)).timeout
+    assert (timeout.connect, timeout.read) == (8, 45)
 
 
-def route(*providers, max_wait=20):
-    slept, records = [], []
+# ---------- the model chain, with mock HTTP models ----------
 
-    async def sleep(seconds):
-        slept.append(seconds)
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
 
-    async def record(r: CallRecord):
-        records.append((r.provider, r.status, r.error_kind))
+    def __call__(self):
+        return self.now
+
+
+def http_model(name, model, responses, log):
+    """A real OpenAICompatProvider whose HTTP replies come from a list (mock transport)."""
+    replies = list(responses)
+
+    def handler(request):
+        log.append(model)
+        reply = replies.pop(0) if replies else httpx.Response(200, content=sse({"choices": [{"delta": {"content": "ok"}}]}))
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    return OpenAICompatProvider(name, "https://llm.test/v1", "k", model, transport=httpx.MockTransport(handler))
+
+
+def answer(text="hi"):
+    return httpx.Response(200, content=sse({"choices": [{"delta": {"content": text}}]},
+                                           {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 2}}))
+
+
+class Chain:
+    def __init__(self, spec):
+        """spec: list of (provider, model, [responses])"""
+        self.log, self.slept, self.records, self.clock = [], [], [], Clock()
+        models = [http_model(p, m, r, self.log) for p, m, r in spec]
+
+        async def sleep(seconds):
+            self.slept.append(seconds)
+
+        self.router = LLMRouter(models, sleep=sleep, clock=self.clock, default_cooldown=60, max_cooldown=900,
+                                last_model_max_wait=5, price_in=1.0, price_out=2.0)
+
+    def ask(self):
+        async def record(r: CallRecord):
+            self.records.append((r.model, r.status, r.error_kind))
+
+        async def main():
+            return [item async for item in self.router.stream([{"role": "user", "content": "hi"}], [], record)]
+
+        self.log.clear()
+        return anyio.run(main)[-1]
+
+
+def busy(retry_after=None):
+    return httpx.Response(429, headers={"retry-after": str(retry_after)} if retry_after else {}, text="busy")
+
+
+def test_chain_order_is_gemini_models_then_groq_models():
+    chain = Chain([("gemini", "g1", [httpx.Response(503, text="high demand")]), ("gemini", "g2", [busy()]),
+                   ("groq", "q1", [httpx.Response(500)]), ("groq", "q2", [answer("from q2")])])
+    done = chain.ask()
+    assert chain.log == ["g1", "g2", "q1", "q2"] and (done.provider, done.model, done.text) == ("groq", "q2", "from q2")
+    assert chain.slept == []  # never waits before moving on
+    assert chain.records == [("g1", "error", "server"), ("g2", "error", "rate_limit"),
+                             ("q1", "error", "server"), ("q2", "ok", None)]
+
+
+def test_503_then_next_model_and_cooldown_skip():
+    chain = Chain([("gemini", "g1", [httpx.Response(503, text="high demand")]), ("gemini", "g2", [answer(), answer()])])
+    assert chain.ask().model == "g2" and chain.log == ["g1", "g2"]
+    chain.clock.now += 59  # g1 cools down for the default 60 s
+    assert chain.ask().model == "g2" and chain.log == ["g2"]
+    chain.clock.now += 2
+    assert chain.ask().model == "g1" and chain.log == ["g1"]  # back after the cooldown
+
+
+def test_retry_after_sets_the_cooldown_with_a_15_minute_cap():
+    chain = Chain([("gemini", "g1", [busy(120)]), ("gemini", "g2", [answer()]), ("groq", "q1", [])])
+    chain.ask()
+    assert [round(e.cooling_until - chain.clock.now) for e in chain.router.entries] == [120, -1000, -1000]
+    chain = Chain([("gemini", "g1", [busy(99999)]), ("gemini", "g2", [answer()])])
+    chain.ask()
+    assert round(chain.router.entries[0].cooling_until - chain.clock.now) == 900
+
+
+def test_timeout_cools_down_the_model():
+    chain = Chain([("gemini", "g1", [httpx.ReadTimeout("slow")]), ("groq", "q1", [answer()])])
+    assert chain.ask().model == "q1"
+    assert chain.records[0] == ("g1", "error", "timeout") and chain.router.entries[0].cooling_until > chain.clock.now
+
+
+def test_404_removes_the_model_for_the_process(caplog):
+    chain = Chain([("gemini", "gone", [httpx.Response(404, text="not found")]), ("gemini", "g2", [answer(), answer()])])
+    assert chain.ask().model == "g2"
+    chain.clock.now += 10 ** 6
+    assert chain.ask().model == "g2" and chain.log == ["g2"]
+    assert chain.router.entries[0].removed
+    assert sum("gemini:gone" in r.message for r in caplog.records) == 1
+
+
+def test_other_4xx_stops_without_fallback():
+    chain = Chain([("gemini", "g1", [httpx.Response(400, text="bad schema")]), ("groq", "q1", [answer()])])
+    with pytest.raises(LLMError) as error:
+        chain.ask()
+    assert error.value.kind == "client" and chain.log == ["g1"]
+
+
+def test_only_the_last_model_waits_once_at_most_5_seconds():
+    chain = Chain([("gemini", "g1", [busy(30)]), ("groq", "q1", [busy(30), answer("after wait")])])
+    assert chain.ask().text == "after wait"
+    assert chain.slept == [5] and chain.log == ["g1", "q1", "q1"]
+    chain = Chain([("groq", "q1", [busy(2), busy(2)])])
+    with pytest.raises(LLMError):
+        chain.ask()
+    assert chain.slept == [2] and chain.log == ["q1", "q1"]  # one wait, then give up
+    assert chain.router.entries[0].cooling_until > chain.clock.now
+
+
+def test_all_models_failing_or_cooling_raises_at_once():
+    chain = Chain([("gemini", "g1", [httpx.Response(503)]), ("groq", "q1", [httpx.Response(502)])])
+    with pytest.raises(LLMError) as error:
+        chain.ask()
+    assert error.value.kind == "server"
+    with pytest.raises(LLMError) as error:
+        chain.ask()  # both cooling down: no HTTP call at all
+    assert error.value.kind == "unavailable" and chain.log == []
+
+
+def test_no_switch_after_text_started():
+    def handler(request):
+        return httpx.Response(200, content=b'data: {"choices": [{"delta": {"content": "Hal"}}]}\n\ndata: {broken')
+
+    first = OpenAICompatProvider("gemini", "https://llm.test/v1", "k", "g1", transport=httpx.MockTransport(handler))
+    log = []
+    second = http_model("groq", "q1", [answer()], log)
 
     async def main():
-        router = LLMRouter(list(providers), sleep=sleep, max_wait=max_wait, price_in=1.0, price_out=2.0)
-        return [item async for item in router.stream([], [], record)]
-
-    return anyio.run(main), slept, records
-
-
-def test_429_waits_once_then_switches():
-    a = Fake("a", [LLMError("rate_limit", "x", 429, 60), LLMError("rate_limit", "x", 429, 60)])
-    b = Fake("b", ["hi"])
-    items, slept, records = route(a, b)
-    assert slept == [20] and a.calls == 2 and b.calls == 1
-    assert items[-1].provider == "b"
-    assert records == [("a", "error", "rate_limit"), ("a", "error", "rate_limit"), ("b", "ok", None)]
-
-
-def test_429_retry_can_succeed_on_the_same_provider():
-    items, slept, _ = route(Fake("a", [LLMError("rate_limit", "x", 429, 2), "ok"]), Fake("b", []))
-    assert slept == [2] and items[-1].provider == "a"
-
-
-@pytest.mark.parametrize("error", [LLMError("server", "x", 503), LLMError("timeout", "x"), LLMError("rate_limit", "x", 429)])
-def test_5xx_timeout_and_429_without_hint_switch_at_once(error):
-    items, slept, _ = route(Fake("a", [error]), Fake("b", ["hi"]))
-    assert slept == [] and items[-1].provider == "b"
-
-
-def test_unconfigured_provider_is_skipped_and_client_error_stops():
-    items, _, records = route(Fake("a", [LLMError("config", "no key")]), Fake("b", ["hi"]))
-    assert items[-1].provider == "b" and records == [("b", "ok", None)]
-    with pytest.raises(LLMError):
-        route(Fake("a", [LLMError("client", "400", 400)]), Fake("b", ["hi"]))
-
-
-def test_all_providers_failing_raises_and_cost_is_counted():
-    with pytest.raises(LLMError):
-        route(Fake("a", [LLMError("server", "x", 500)]), Fake("b", [LLMError("server", "x", 500)]))
-    costs = []
-
-    async def main():
-        router = LLMRouter([Fake("a", ["hi"])], price_in=1.0, price_out=2.0)
         async def record(r):
-            costs.append(r.cost)
-        return [i async for i in router.stream([], [], record)]
+            pass
+        return [i async for i in LLMRouter([first, second], clock=Clock()).stream([], [], record)]
 
-    anyio.run(main)
-    assert costs == [pytest.approx((3 * 1.0 + 2 * 2.0) / 1e6)]
+    with pytest.raises(LLMError) as error:
+        anyio.run(main)
+    assert error.value.kind == "server" and log == []  # text was on screen: no switch
+
+
+def test_broken_stream_before_text_moves_to_the_next_model():
+    log = []
+    broken = http_model("gemini", "g1", [httpx.Response(200, content=b"data: {broken\n\n")], log)
+    chain = LLMRouter([broken, http_model("groq", "q1", [answer()], log)], clock=Clock())
+
+    async def main():
+        async def record(r):
+            pass
+        return [i async for i in chain.stream([], [], record)]
+
+    assert anyio.run(main)[-1].model == "q1" and log == ["g1", "q1"]
+
+
+def test_unconfigured_models_are_skipped_and_cost_is_counted():
+    log = []
+    no_key = OpenAICompatProvider("gemini", "https://llm.test/v1", "", "g1")
+    chain_router = LLMRouter([no_key, http_model("groq", "q1", [answer()], log)], clock=Clock(),
+                             price_in=1.0, price_out=2.0)
+    records = []
+
+    async def main():
+        async def record(r):
+            records.append((r.model, r.status, r.cost))
+        return [i async for i in chain_router.stream([], [], record)]
+
+    assert anyio.run(main)[-1].model == "q1"
+    assert records == [("q1", "ok", pytest.approx((3 * 1.0 + 2 * 2.0) / 1e6))]

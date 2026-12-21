@@ -5,7 +5,7 @@ For each provider: lists the models the key can use, then sends one tiny tool-ca
 rate-limit headers, and whether tool calls and streaming work.
 
 Run from the backend folder:
-    python scripts/probe_llm.py                       # models from GEMINI_MODEL / GROQ_MODEL, or a few candidates
+    python scripts/probe_llm.py                       # models from GEMINI_MODELS / GROQ_MODELS, or a few candidates
     python scripts/probe_llm.py --gemini MODEL --groq MODEL
 """
 
@@ -93,8 +93,10 @@ async def main() -> None:
     args = parser.parse_args()
     tools = [to_openai_tool(t) for t in await mcp.list_tools()]
     providers = [
-        ("gemini", settings.gemini_base_url, settings.gemini_api_key.get_secret_value(), args.gemini or settings.gemini_model),
-        ("groq", settings.groq_base_url, settings.groq_api_key.get_secret_value(), args.groq or settings.groq_model),
+        ("gemini", settings.gemini_base_url, settings.gemini_api_key.get_secret_value(),
+         [args.gemini] if args.gemini else settings.model_list(settings.gemini_models)),
+        ("groq", settings.groq_base_url, settings.groq_api_key.get_secret_value(),
+         [args.groq] if args.groq else settings.model_list(settings.groq_models)),
     ]
     async with httpx.AsyncClient(timeout=60) as client:
         for name, base, key, chosen in providers:
@@ -103,7 +105,7 @@ async def main() -> None:
                 print("  no API key in .env; skipped")
                 continue
             ids = await list_models(client, base, key)
-            candidates = [chosen] if chosen else [m for m in ids if not any(w in m.lower() for w in NOT_CHAT)][-MAX_CANDIDATES:]
+            candidates = chosen if chosen else [m for m in ids if not any(w in m.lower() for w in NOT_CHAT)][-MAX_CANDIDATES:]
             working = []
             for model in candidates:
                 if await probe(client, base, key, model, tools):

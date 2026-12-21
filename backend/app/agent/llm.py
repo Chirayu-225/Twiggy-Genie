@@ -1,11 +1,12 @@
-"""LLM access: one small client for OpenAI-compatible chat completions, and a router that
-falls back from one provider to the next.
+"""LLM access: one small client for OpenAI-compatible chat completions, and a model chain
+that falls back from one model to the next.
 
 Gemini and Groq both serve the OpenAI chat completions shape, so one class covers both.
 Streaming uses server-sent events; text arrives as deltas and tool calls arrive in pieces.
 """
 
 import json
+import logging
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -16,6 +17,8 @@ import anyio
 import httpx
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -53,7 +56,7 @@ class CallRecord:
 
 
 class LLMError(Exception):
-    """kind: rate_limit, server, timeout, network, client or config."""
+    """kind: rate_limit, server, timeout, network, not_found, client, config or unavailable."""
 
     def __init__(self, kind: str, message: str, status: int | None = None, retry_after: float | None = None):
         super().__init__(message)
@@ -78,7 +81,9 @@ def error_from_response(status: int, headers: httpx.Headers, body: str) -> LLMEr
     if status == 429:
         return LLMError("rate_limit", f"429 rate limited: {short}", status, _retry_after(headers, body))
     if status >= 500:
-        return LLMError("server", f"{status} server error: {short}", status)
+        return LLMError("server", f"{status} server error: {short}", status, _retry_after(headers, body))
+    if status == 404:
+        return LLMError("not_found", f"404 model not found: {short}", status)
     return LLMError("client", f"{status} request refused: {short}", status)
 
 
@@ -89,18 +94,20 @@ class OpenAICompatProvider:
         base_url: str,
         api_key: str,
         model: str,
-        timeout: float = 30,
+        connect_timeout: float = 8,
+        first_byte_timeout: float = 45,
         transport: httpx.AsyncBaseTransport | None = None,  # tests pass a mock transport
     ) -> None:
         self.name = name
         self.base_url = base_url.rstrip("/")
         self._api_key = api_key
         self.model = model
-        self.timeout = timeout
+        # read = the longest wait for the next bytes, so also the wait for the first byte
+        self.timeout = httpx.Timeout(connect=connect_timeout, read=first_byte_timeout, write=30, pool=10)
         self._transport = transport
 
     def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(timeout=httpx.Timeout(self.timeout, connect=10), transport=self._transport)
+        return httpx.AsyncClient(timeout=self.timeout, transport=self._transport)
 
     async def stream(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> AsyncIterator[str | Completion]:
         """Yield text deltas, then one Completion. Raises LLMError."""
@@ -132,7 +139,10 @@ class OpenAICompatProvider:
                         data = line[5:].strip()
                         if data == "[DONE]":
                             break
-                        chunk = json.loads(data)
+                        try:
+                            chunk = json.loads(data)
+                        except ValueError as error:
+                            raise LLMError("server", f"{self.name} sent a broken stream chunk") from error
                         usage = chunk.get("usage") or usage
                         for choice in chunk.get("choices") or []:
                             delta = choice.get("delta") or {}
@@ -180,29 +190,67 @@ def _merge_tool_call(calls: dict[int, dict[str, Any]], piece: dict[str, Any]) ->
 
 
 Sleep = Callable[[float], Awaitable[None]]
+COOLDOWN_KINDS = {"rate_limit", "server", "timeout", "network"}
+
+
+@dataclass
+class ModelEntry:
+    provider: OpenAICompatProvider  # one provider object = one model
+    cooling_until: float = 0.0  # monotonic seconds
+    removed: bool = False
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider.name}:{self.provider.model}"
 
 
 class LLMRouter:
-    """Tries providers in order. On 429: waits for retry-after (at most max_wait seconds) and tries the
-    same provider once more, then moves on. On 5xx, timeout or network error: moves on at once.
-    A provider with no key or model is skipped. A 4xx other than 429 stops (it is a request problem)."""
+    """A chain of models, each with its own cooldown. The chain keeps its state for the process.
 
-    def __init__(self, providers: list, *, sleep: Sleep = anyio.sleep, max_wait: float | None = None,
-                 price_in: float | None = None, price_out: float | None = None) -> None:
-        self.providers = providers
+    - 429, 5xx, timeout or network error: the model cools down (retry-after if given, else
+      default_cooldown, at most max_cooldown) and the next model is tried at once. Only the last
+      available model may wait once for a retry-after of up to last_model_max_wait seconds.
+    - 404: the model is out for the rest of the process (one warning in the log).
+    - Another 4xx: stop, no fallback (the request itself is wrong).
+    - A model with no key or name is skipped.
+    - After text has started to stream, no switch: the error goes up.
+    """
+
+    def __init__(self, providers: list, *, sleep: Sleep = anyio.sleep, clock: Callable[[], float] = time.monotonic,
+                 default_cooldown: float | None = None, max_cooldown: float | None = None,
+                 last_model_max_wait: float | None = None, price_in: float | None = None,
+                 price_out: float | None = None) -> None:
+        self.entries = [ModelEntry(p) for p in providers]
         self.sleep = sleep
-        self.max_wait = settings.llm_max_retry_wait_seconds if max_wait is None else max_wait
+        self.clock = clock
+        self.default_cooldown = settings.llm_default_cooldown_seconds if default_cooldown is None else default_cooldown
+        self.max_cooldown = settings.llm_max_cooldown_seconds if max_cooldown is None else max_cooldown
+        self.last_model_max_wait = (settings.llm_last_model_max_wait_seconds if last_model_max_wait is None
+                                    else last_model_max_wait)
         self.price_in = settings.llm_price_input_per_million if price_in is None else price_in
         self.price_out = settings.llm_price_output_per_million if price_out is None else price_out
 
     def _cost(self, completion: Completion) -> float:
         return ((completion.input_tokens or 0) * self.price_in + (completion.output_tokens or 0) * self.price_out) / 1e6
 
+    def available(self) -> list[ModelEntry]:
+        now = self.clock()
+        return [e for e in self.entries if not e.removed and e.cooling_until <= now]
+
+    def _cool(self, entry: ModelEntry, error: LLMError) -> None:
+        seconds = min(error.retry_after if error.retry_after is not None else self.default_cooldown, self.max_cooldown)
+        entry.cooling_until = self.clock() + seconds
+
     async def stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], record: Callable[[CallRecord], Awaitable[None]]
     ) -> AsyncIterator[str | Completion]:
+        candidates = self.available()
+        if not candidates:
+            raise LLMError("unavailable", "Every model is cooling down or removed")
         last: LLMError | None = None
-        for provider in self.providers:
+        for position, entry in enumerate(candidates):
+            provider = entry.provider
+            is_last = position == len(candidates) - 1
             waited = False
             while True:
                 started = time.monotonic()
@@ -225,24 +273,40 @@ class LLMRouter:
                         await record(CallRecord(provider.name, provider.model, "error", latency, error_kind=error.kind))
                     if sent_text or error.kind == "client":
                         raise  # part of the answer is already on screen, or the request itself is wrong
-                    if error.kind == "rate_limit" and not waited and error.retry_after is not None:
-                        waited = True
-                        await self.sleep(min(error.retry_after, self.max_wait))
-                        continue
-                    break  # next provider
-        raise last or LLMError("config", "No LLM provider is configured")
+                    if error.kind == "not_found":
+                        entry.removed = True
+                        logger.warning("LLM model %s returned 404; removed until restart", entry.label)
+                    elif error.kind in COOLDOWN_KINDS:
+                        if is_last and not waited and error.retry_after is not None:
+                            waited = True  # the only wait: last model, once, at most a few seconds
+                            await self.sleep(min(error.retry_after, self.last_model_max_wait))
+                            continue
+                        self._cool(entry, error)
+                    break  # next model, at once
+        raise last or LLMError("unavailable", "No LLM model is configured")
 
 
 def build_router() -> LLMRouter:
-    timeout = settings.llm_timeout_seconds
-    return LLMRouter([
-        OpenAICompatProvider("gemini", settings.gemini_base_url, settings.gemini_api_key.get_secret_value(),
-                             settings.gemini_model, timeout),
-        OpenAICompatProvider("groq", settings.groq_base_url, settings.groq_api_key.get_secret_value(),
-                             settings.groq_model, timeout),
-    ])
+    providers = []
+    for name, base_url, key, models in (
+        ("gemini", settings.gemini_base_url, settings.gemini_api_key, settings.gemini_models),
+        ("groq", settings.groq_base_url, settings.groq_api_key, settings.groq_models),
+    ):
+        for model in settings.model_list(models):
+            providers.append(OpenAICompatProvider(
+                name, base_url, key.get_secret_value(), model,
+                settings.llm_connect_timeout_seconds, settings.llm_first_byte_timeout_seconds,
+            ))
+    return LLMRouter(providers)
+
+
+_router: LLMRouter | None = None
 
 
 def get_llm_router() -> LLMRouter:
-    """FastAPI dependency; tests override it with a scripted provider."""
-    return build_router()
+    """FastAPI dependency. One chain per process, so cooldowns and removals carry across requests.
+    Tests override it with scripted models."""
+    global _router
+    if _router is None:
+        _router = build_router()
+    return _router

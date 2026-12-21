@@ -103,7 +103,7 @@ def use_llms(*providers, slept=None):
     async def sleep(seconds):
         if slept is not None:
             slept.append(seconds)
-    router = LLMRouter(list(providers), sleep=sleep, max_wait=20)
+    router = LLMRouter(list(providers), sleep=sleep, clock=lambda: 0.0)
     app.dependency_overrides[get_llm_router] = lambda: router
 
 
@@ -159,6 +159,7 @@ def test_events_stream_in_order_and_history_is_saved(http, user):
     done = events[-1][1]
     assert done["tool_steps"] == 1 and done["usage"]["llm_calls"] == 2
     assert done["usage"]["input_tokens"] == 200 and done["usage"]["providers"] == ["fake-a:fake-1:ok"] * 2
+    assert (done["usage"]["provider"], done["usage"]["model"]) == ("fake-a", "fake-1")
 
     # the second model call saw the tool result inside a data block
     tool_message = llm.seen[1][-1]
@@ -239,16 +240,21 @@ def test_guardrail_error_reaches_the_user_and_is_not_retried(http, user):
     assert http.get("/api/cart", headers=h).json()["items"] == []
 
 
-def test_429_switches_to_the_second_provider(http, user):
+def test_429_switches_to_the_next_model(http, user):
     h = user()
     slept = []
-    busy = ScriptedLLM("gemini-fake", [], default=LLMError("rate_limit", "429", 429, 3))
-    backup = ScriptedLLM("groq-fake", [say("Hello from the backup.")])
+    busy = ScriptedLLM("gemini", [], default=LLMError("rate_limit", "429", 429, 3), model="g-1")
+    backup = ScriptedLLM("groq", [say("Hello from the backup.")], model="q-1")
     use_llms(busy, backup, slept=slept)
     events = chat(http, h, "hi")
     assert text(events) == "Hello from the backup."
-    assert slept == [3] and len(busy.seen) == 2 and len(backup.seen) == 1
-    assert events[-1][1]["usage"]["providers"] == ["gemini-fake:fake-1:error", "gemini-fake:fake-1:error", "groq-fake:fake-1:ok"]
+    assert slept == [] and len(busy.seen) == 1 and len(backup.seen) == 1  # no wait: straight to the next model
+    usage = events[-1][1]["usage"]
+    assert usage["providers"] == ["gemini:g-1:error", "groq:q-1:ok"]
+    assert (usage["provider"], usage["model"]) == ("groq", "q-1")
+    with SessionLocal() as session:
+        rows = session.scalars(select(LLMCall).where(LLMCall.conversation_id == conversation_id(events))).all()
+    assert [(r.model, r.status) for r in rows] == [("g-1", "error"), ("q-1", "ok")]
 
 
 def test_all_providers_down_gives_an_error_event(http, user):
@@ -258,6 +264,8 @@ def test_all_providers_down_gives_an_error_event(http, user):
     events = chat(http, h, "hi")
     assert kinds(events) == ["start", "error", "done"]
     assert events[1][1]["code"] == "LLM_UNAVAILABLE" and "503" not in events[1][1]["message"]
+    again = chat(http, h, "hi again", conversation_id(events))  # both cooling down: fails at once, no hang
+    assert kinds(again) == ["start", "error", "done"] and again[1][1]["kind"] == "unavailable"
 
 
 def test_step_limit_stops_the_loop(http, user):
@@ -314,12 +322,13 @@ def test_injected_restaurant_text_does_not_change_the_loop(http, user):
 
 
 @pytest.mark.skipif(
-    not (settings.gemini_api_key.get_secret_value() and settings.gemini_model)
-    and not (settings.groq_api_key.get_secret_value() and settings.groq_model),
-    reason="live LLM test: needs GEMINI_API_KEY + GEMINI_MODEL or GROQ_API_KEY + GROQ_MODEL in .env",
+    not (settings.gemini_api_key.get_secret_value() and settings.gemini_models)
+    and not (settings.groq_api_key.get_secret_value() and settings.groq_models),
+    reason="live LLM test: needs GEMINI_API_KEY + GEMINI_MODELS or GROQ_API_KEY + GROQ_MODELS in .env",
 )
 def test_live_llm_searches_for_veg_biryani(http, user):
     h = user(diet="veg")
+    app.dependency_overrides.pop(get_llm_router, None)  # the real model chain
     events = chat(http, h, "veg biryani under 300")
     names = [d["name"] for k, d in events if k == "tool_call"]
     assert "search_restaurants" in names, (names, text(events))
