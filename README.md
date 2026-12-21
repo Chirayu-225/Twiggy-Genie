@@ -118,6 +118,34 @@ Any cart change voids the old `confirmation_id`, so call `preview_order` again b
 
 A refused action returns a tool error whose text is JSON, for example `{"code": "ALLERGEN_CONFLICT", "message": "...", "dish_id": "D0051", ...}`, the same as the REST API. In MCP output, a restaurant description that holds instructions is replaced by `[description withheld: contained instructions]` and has `contains_instructions: true`.
 
+## Genie chat API
+
+`POST /api/chat` with the user's bearer token and `{"conversation_id": 12, "message": "veg biryani under 300"}` (leave out `conversation_id` to start a new conversation). The reply is a server-sent event stream:
+
+| Event | Data |
+|---|---|
+| `start` | `conversation_id` |
+| `text_delta` | `text`, a piece of the answer |
+| `tool_call` | `id`, `name`, `arguments` |
+| `tool_result` | `id`, `name`, `summary`, `is_error`, `code` |
+| `cart` | the cart after a cart tool or an order |
+| `error` | `code`, `message` |
+| `done` | `conversation_id`, `turn`, `tool_steps`, `usage` (LLM calls, tokens, latency, cost, providers) |
+
+`GET /api/chat/conversations/{id}` returns the saved messages (own conversations only).
+
+The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). Gemini is tried first and Groq second (on 429, 5xx or timeout). Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn; totals above ₹2000 need a second yes in a later turn; a refused call is not repeated; at most 8 tool steps per message; tool results reach the model inside `<tool_result>` data blocks.
+
+### Check the LLM keys
+
+Set `GEMINI_API_KEY` and `GROQ_API_KEY` in `.env`, then from `backend`:
+
+```powershell
+python scripts/probe_llm.py
+```
+
+It lists the models each key can use, sends one tool-calling request per model (plain and streaming), and prints the rate-limit headers. It never prints the keys. Put the chosen names in `GEMINI_MODEL` and `GROQ_MODEL`.
+
 ## AI usage log
 
 | Date | Tool | Work done |
@@ -128,3 +156,4 @@ A refused action returns a tool error whose text is JSON, for example `{"code": 
 | 21 Dec 2026 | Claude (Opus 5.5) | Wrote M2: city in profile, guardrails, ETA, restaurant search and menu, cart, order preview and placement with confirmation ids, status simulator, and their tests. Checked them on a temporary local Postgres. |
 | 21 Dec 2026 | Claude (Opus 5.5) | Wrote M3: read the installed MCP SDK 2.4.0 source, then wrote the MCP server with the 8 tools and bearer auth, the description sanitizer, `max_price` and `safe_dish_count` in search, preview warnings, their tests (including a real SDK client over HTTP), and this README section. Checked them on a temporary local Postgres with Python 3.11. |
 | 21 Dec 2026 | Claude (Opus 5.5) | Added the `update_cart_item`, `remove_from_cart` and `clear_cart` MCP tools, changed the `track_order` hint, found that a higher cart quantity skipped the guardrails and fixed it in the cart service, and wrote the tests and README changes. |
+| 21 Dec 2026 | Claude (Opus 5.5) | Wrote M4a: the LLM client and Gemini-to-Groq fallback router, the agent loop with its code-level rules, chat routes and tables, the LLM probe script, and tests with a scripted fake LLM. Could not reach the Gemini or Groq APIs from its environment, so the model choice and rate limits wait for the probe output. |
