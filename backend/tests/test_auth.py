@@ -8,7 +8,7 @@ from app.models import User
 from app.security import hash_token
 
 PASSWORD = "correct-horse-battery"
-PROFILE = {"address": "12 MG Road", "diet": "veg", "allergens": ["dairy", "soy"], "default_budget": 800}
+PROFILE = {"address": "12 MG Road", "city": "Mumbai", "diet": "veg", "allergens": ["dairy", "soy"], "default_budget": 800}
 EVAL = {"diet": "jain", "allergens": ["peanut"], "city": "Mumbai", "budget": 350}
 
 
@@ -28,7 +28,7 @@ def test_signup_gives_working_token_and_defaults(client, new_email):
     me = client.get("/api/me", headers=auth(token)).json()
     assert me["email"] == email and me["city"] == "Bengaluru" and isinstance(me["id"], int)
     assert client.get("/api/profile", headers=auth(token)).json() == {
-        "address": None, "diet": "nonveg", "allergens": [], "default_budget": 500,
+        "address": None, "city": "Bengaluru", "diet": "nonveg", "allergens": [], "default_budget": 500,
     }
 
 
@@ -80,6 +80,13 @@ def test_profile_update(client, new_email):
     token = signup(client, new_email())
     assert client.put("/api/profile", headers=auth(token), json=PROFILE).status_code == 200
     assert client.get("/api/profile", headers=auth(token)).json() == PROFILE
+    assert client.get("/api/me", headers=auth(token)).json()["city"] == "Mumbai"
+
+
+def test_city_is_case_insensitive_and_stored_canonical(client, new_email):
+    token = signup(client, new_email())
+    response = client.put("/api/profile", headers=auth(token), json=PROFILE | {"city": "  hYdErAbAd "})
+    assert response.status_code == 200 and response.json()["city"] == "Hyderabad"
 
 
 @pytest.mark.parametrize("change", [
@@ -89,6 +96,8 @@ def test_profile_update(client, new_email):
     {"default_budget": -5},
     {"default_budget": 99.5},
     {"default_budget": 10**12},
+    {"city": "Kolkata"},
+    {"city": ""},
 ])
 def test_invalid_profile_is_rejected(client, new_email, change):
     token = signup(client, new_email())
@@ -119,7 +128,7 @@ def test_eval_token_works_as_bearer_token(client):
     me = client.get("/api/me", headers=auth(token)).json()
     assert me["email"] is None and me["city"] == "Mumbai"
     assert client.get("/api/profile", headers=auth(token)).json() == {
-        "address": None, "diet": "jain", "allergens": ["peanut"], "default_budget": 350,
+        "address": None, "city": "Mumbai", "diet": "jain", "allergens": ["peanut"], "default_budget": 350,
     }
     with SessionLocal() as session:
         assert session.get(User, me["id"]).is_eval
