@@ -119,6 +119,7 @@ class Agent:
         try:
             tools = await self.toolbox.openai_tools()
             while True:
+                await in_thread(store.renew_lease, self.conversation_id)  # this turn is still running
                 completion: Completion | None = None
                 streamed = False
                 async for item in self.router.stream(messages, tools, record):

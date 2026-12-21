@@ -151,6 +151,9 @@ class Conversation(Base):
     title: Mapped[str]
     # Agent loop state: turn number, preview ids per turn, second-confirmation flags
     state: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    # Lease: set while a chat turn runs, so a second request (in any worker) gets 409. It ends by
+    # itself if a worker dies mid-turn.
+    busy_until: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
 

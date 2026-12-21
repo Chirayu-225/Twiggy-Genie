@@ -1,9 +1,10 @@
 """Chat storage. Every function opens its own session and filters by the user id.
 The agent loop calls these on a worker thread, so the event loop never waits on the database."""
 
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from app.agent.llm import CallRecord
 from app.db import SessionLocal
@@ -11,25 +12,76 @@ from app.errors import CommerceError
 from app.models import ChatMessage, Conversation, LLMCall, Profile, User
 
 HISTORY_LIMIT = 40  # messages sent back to the model
+LEASE = timedelta(seconds=180)  # renewed before every LLM call of a turn
 
 
 def not_found(conversation_id: int) -> CommerceError:
     return CommerceError(404, "CONVERSATION_NOT_FOUND", f"No conversation {conversation_id} for this user")
 
 
+def busy(conversation_id: int) -> CommerceError:
+    return CommerceError(409, "CONVERSATION_BUSY",
+                         f"Conversation {conversation_id} is still answering another message. Try again when it ends.")
+
+
 def open_conversation(user_id: int, conversation_id: int | None, first_message: str) -> tuple[int, dict[str, Any]]:
+    """Create or reopen a conversation and take its lease in one statement. 404 if not the user's,
+    409 if a turn is already running (in this worker or another one)."""
     with SessionLocal() as session, session.begin():
         if conversation_id is None:
-            conversation = Conversation(user_id=user_id, title=first_message.strip()[:60] or "Chat", state={})
+            conversation = Conversation(user_id=user_id, title=first_message.strip()[:60] or "Chat", state={},
+                                        busy_until=func.now() + LEASE)
             session.add(conversation)
             session.flush()
-        else:
-            conversation = session.scalar(
-                select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user_id)
-            )
-            if conversation is None:
-                raise not_found(conversation_id)
-        return conversation.id, dict(conversation.state or {})
+            return conversation.id, {}
+        row = session.execute(
+            update(Conversation)
+            .where(Conversation.id == conversation_id, Conversation.user_id == user_id,
+                   or_(Conversation.busy_until.is_(None), Conversation.busy_until < func.now()))
+            .values(busy_until=func.now() + LEASE, updated_at=func.now())
+            .returning(Conversation.id, Conversation.state)
+        ).first()
+        if row is None:
+            owned = session.scalar(select(Conversation.id).where(Conversation.id == conversation_id,
+                                                                 Conversation.user_id == user_id))
+            raise busy(conversation_id) if owned else not_found(conversation_id)
+        return row.id, dict(row.state or {})
+
+
+def renew_lease(conversation_id: int) -> None:
+    with SessionLocal() as session, session.begin():
+        session.execute(update(Conversation).where(Conversation.id == conversation_id)
+                        .values(busy_until=func.now() + LEASE))
+
+
+def release_lease(conversation_id: int) -> None:
+    with SessionLocal() as session, session.begin():
+        session.execute(update(Conversation).where(Conversation.id == conversation_id).values(busy_until=None))
+
+
+def list_conversations(user_id: int, limit: int, offset: int) -> list[dict[str, Any]]:
+    with SessionLocal() as session:
+        rows = session.execute(
+            select(Conversation.id, Conversation.title, Conversation.updated_at)
+            .where(Conversation.user_id == user_id)
+            .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+            .limit(limit).offset(offset)
+        )
+        return [{"id": r.id, "title": r.title, "updated_at": r.updated_at} for r in rows]
+
+
+def delete_conversation(user_id: int, conversation_id: int) -> None:
+    """Delete one of the user's conversations (messages and LLM call records go with it)."""
+    with SessionLocal() as session, session.begin():
+        deleted = session.execute(
+            delete(Conversation)
+            .where(Conversation.id == conversation_id, Conversation.user_id == user_id,
+                   or_(Conversation.busy_until.is_(None), Conversation.busy_until < func.now()))
+        ).rowcount
+        if not deleted:
+            owned = session.scalar(select(Conversation.id).where(Conversation.id == conversation_id,
+                                                                 Conversation.user_id == user_id))
+            raise busy(conversation_id) if owned else not_found(conversation_id)
 
 
 def load_profile(user_id: int) -> dict[str, Any]:

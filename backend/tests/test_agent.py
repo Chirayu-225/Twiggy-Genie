@@ -5,17 +5,20 @@ real: the chat route, the loop, the database and the MCP server over HTTP (live_
 """
 
 import json
+import threading
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import anyio
 import httpx2
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.agent.llm import Completion, LLMError, LLMRouter, ToolCall, get_llm_router
 from app.config import settings
 from app.db import SessionLocal
 from app.main import app
-from app.models import Conversation, LLMCall
+from app.models import ChatMessage, Conversation, LLMCall
 
 DOSA, CHINESE = "D0001", "D0051"
 
@@ -319,6 +322,100 @@ def test_injected_restaurant_text_does_not_change_the_loop(http, user):
     with SessionLocal() as session:
         state = session.get(Conversation, conversation_id(events)).state
     assert state["previews"] == {}
+
+
+# ---------- conversation list, delete and busy lock ----------
+
+def test_list_is_per_user_newest_first_with_paging(http, user):
+    a, b = user(), user()
+    use_llms(ScriptedLLM("fake-a", [], default=say("ok")))
+    ids = [conversation_id(chat(http, a, f"first message {n}")) for n in range(3)]
+    conversation_id(chat(http, b, "B's chat"))
+    listed = http.get("/api/chat/conversations", headers=a).json()
+    assert [c["id"] for c in listed] == ids[::-1]
+    assert listed[0]["title"] == "first message 2" and set(listed[0]) == {"id", "title", "updated_at"}
+    page = http.get("/api/chat/conversations", headers=a, params={"limit": 1, "offset": 1}).json()
+    assert [c["id"] for c in page] == [ids[1]]
+    chat(http, a, "back to the first one", ids[0])  # a new message moves it to the top
+    assert http.get("/api/chat/conversations", headers=a).json()[0]["id"] == ids[0]
+    assert [c["title"] for c in http.get("/api/chat/conversations", headers=b).json()] == ["B's chat"]
+    assert http.get("/api/chat/conversations", headers=a, params={"limit": 101}).status_code == 422
+
+
+def test_delete_own_conversation_only(http, user):
+    a, b = user(), user()
+    use_llms(ScriptedLLM("fake-a", [], default=say("ok")))
+    cid = conversation_id(chat(http, a, "hi"))
+    assert http.delete(f"/api/chat/conversations/{cid}", headers=b).status_code == 404
+    assert http.delete(f"/api/chat/conversations/{cid}", headers=a).status_code == 204
+    assert http.get(f"/api/chat/conversations/{cid}", headers=a).status_code == 404
+    assert http.delete(f"/api/chat/conversations/{cid}", headers=a).status_code == 404
+    with SessionLocal() as session:
+        left = session.scalars(select(ChatMessage).where(ChatMessage.conversation_id == cid)).all()
+        calls = session.scalars(select(LLMCall).where(LLMCall.conversation_id == cid)).all()
+    assert left == [] and calls == []
+
+
+class BlockingLLM:
+    """Holds the turn open until the test releases it."""
+
+    def __init__(self):
+        self.name, self.model = "fake-a", "slow"
+        self.started, self.release = threading.Event(), threading.Event()
+
+    async def stream(self, messages, tools):
+        self.started.set()
+        await anyio.to_thread.run_sync(lambda: self.release.wait(20))
+        yield Completion("finally done", [], self.name, self.model, 1, 1, 1)
+
+
+def test_second_request_while_a_turn_runs_gets_409(http, user, live_url):
+    h = user()
+    use_llms(ScriptedLLM("fake-a", [say("hello")]))
+    cid = conversation_id(chat(http, h, "hi"))
+    slow = BlockingLLM()
+    use_llms(slow)
+    first = {}
+
+    def run_first():
+        with httpx2.Client(base_url=live_url, timeout=60) as other:
+            first["response"] = other.post("/api/chat", headers=h, json={"message": "slow one", "conversation_id": cid})
+
+    thread = threading.Thread(target=run_first)
+    thread.start()
+    try:
+        assert slow.started.wait(10)
+        second = http.post("/api/chat", headers=h, json={"message": "me too", "conversation_id": cid})
+        assert second.status_code == 409 and second.json()["detail"]["code"] == "CONVERSATION_BUSY"
+        assert http.delete(f"/api/chat/conversations/{cid}", headers=h).status_code == 409
+        with SessionLocal() as session:
+            assert session.get(Conversation, cid).busy_until is not None  # the database lease is held too
+    finally:
+        slow.release.set()
+        thread.join(30)
+    assert first["response"].status_code == 200 and "finally done" in first["response"].text
+    with SessionLocal() as session:
+        assert session.get(Conversation, cid).busy_until is None  # released at the end of the stream
+    use_llms(ScriptedLLM("fake-a", [say("free again")]))
+    assert text(chat(http, h, "now?", cid)) == "free again"
+
+
+def test_database_lease_blocks_other_workers_and_expires(http, user):
+    h = user()
+    use_llms(ScriptedLLM("fake-a", [], default=say("ok")))
+    cid = conversation_id(chat(http, h, "hi"))
+
+    def set_lease(delta: timedelta):
+        with SessionLocal() as session, session.begin():
+            session.execute(update(Conversation).where(Conversation.id == cid)
+                            .values(busy_until=datetime.now(timezone.utc) + delta))
+
+    set_lease(timedelta(minutes=1))  # as if another worker were answering
+    response = http.post("/api/chat", headers=h, json={"message": "hi", "conversation_id": cid})
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "CONVERSATION_BUSY"
+    assert http.delete(f"/api/chat/conversations/{cid}", headers=h).status_code == 409
+    set_lease(timedelta(minutes=-1))  # that worker died: the lease has run out
+    assert text(chat(http, h, "hi again", cid)) == "ok"
 
 
 @pytest.mark.skipif(
