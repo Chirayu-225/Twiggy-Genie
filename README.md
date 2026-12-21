@@ -154,6 +154,61 @@ python scripts/probe_llm.py
 
 It lists the models each key can use, sends one tool-calling request per model (plain and streaming), and prints the rate-limit headers. It never prints the keys. Put the working names, best first, in `GEMINI_MODELS` and `GROQ_MODELS` (comma lists).
 
+## Run the UI
+
+The UI is a Next.js static export in `frontend/` (Node.js 20 or later). FastAPI serves the built files from `frontend/out` at `/`, on the same origin as `/api` and `/mcp`. `FRONTEND_DIST` points the backend at another build folder.
+
+Development (two terminals; the dev server proxies `/api`, `/mcp` and `/health` to `http://localhost:8000`):
+
+```powershell
+# terminal 1, from backend with the venv active
+uvicorn app.main:app --port 8000
+# terminal 2
+cd frontend
+npm install
+npm run dev        # http://localhost:3000
+```
+
+Build and serve from the backend:
+
+```powershell
+cd frontend
+npm run build      # static export in frontend/out
+cd ..\backend
+uvicorn app.main:app --port 8000   # UI, API and MCP at http://localhost:8000
+```
+
+Checks: `npm test` (vitest), `npm run lint`, `npm run typecheck`.
+
+Browser smoke test (Playwright): it starts `backend/tests/e2e_server.py`, the real app with a scripted fake LLM, so no LLM key is used. It signs up a new user, so point `DATABASE_URL` at a test database, not Supabase.
+
+```powershell
+cd frontend
+npx playwright install chromium          # or set CHROME_PATH to an installed Chrome
+$env:E2E_PYTHON = "..\.venv\Scripts\python.exe"
+npm run build
+npm run e2e
+```
+
+## Test logins
+
+Demo accounts only. Create or reset them (safe to run again) from `backend`:
+
+```powershell
+python scripts/create_demo_users.py
+```
+
+Password for all four: `TwiggyDemo-2026`
+
+| Email | Diet | Allergens | City |
+|---|---|---|---|
+| `demo.veg@twiggy.test` | veg | peanut | Mumbai |
+| `demo.jain@twiggy.test` | jain | none | Mumbai (the data has no Ahmedabad; Mumbai is the nearest city) |
+| `demo.nonveg@twiggy.test` | nonveg | soy | Bengaluru |
+| `demo.egg@twiggy.test` | eggetarian | egg | Hyderabad |
+
+A reset sets the password, city and profile back to these values, empties the cart and signs out old sessions. Orders and chats are kept.
+
 ## AI usage log
 
 | Date | Tool | Work done |
@@ -166,3 +221,4 @@ It lists the models each key can use, sends one tool-calling request per model (
 | 21 Dec 2026 | Claude (Opus 5.5) | Added the `update_cart_item`, `remove_from_cart` and `clear_cart` MCP tools, changed the `track_order` hint, found that a higher cart quantity skipped the guardrails and fixed it in the cart service, and wrote the tests and README changes. |
 | 21 Dec 2026 | Claude (Opus 5.5) | Wrote M4a: the LLM client and Gemini-to-Groq fallback router, the agent loop with its code-level rules, chat routes and tables, the LLM probe script, and tests with a scripted fake LLM. Could not reach the Gemini or Groq APIs from its environment, so the model choice and rate limits wait for the probe output. |
 | 21 Dec 2026 | Claude (Opus 5.5) | Wrote M4b-1: the model chain with per-model cooldowns (from the user's probe results), conversation list and delete, the busy lock with a lease column, shorter tool definitions for the LLM, and their tests. Found and fixed a loop bug where text sent only in a final result was lost. Could not run the live test: its environment cannot reach the Gemini, Groq or Supabase hosts. |
+| 21 Dec 2026 | Claude (Opus 5.5) | Wrote M4b-2: the Next.js UI (login, chat with tool trace, cart panel, preview and order cards, profile, orders), the SSE parser and chat state with vitest tests, static serving in FastAPI with tests, the demo users script, and the Playwright smoke test. Ran the smoke test against a local copy of the backend with headless Chrome, and fixed the phone header and a test selector after reading the screenshots. |
