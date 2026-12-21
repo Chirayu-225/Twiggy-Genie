@@ -132,9 +132,17 @@ A refused action returns a tool error whose text is JSON, for example `{"code": 
 | `error` | `code`, `message` |
 | `done` | `conversation_id`, `turn`, `tool_steps`, `usage` (LLM calls, tokens, latency, cost, providers) |
 
-`GET /api/chat/conversations/{id}` returns the saved messages (own conversations only).
+Other routes (own conversations only):
 
-The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). Gemini is tried first and Groq second (on 429, 5xx or timeout). Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn; totals above ₹2000 need a second yes in a later turn; a refused call is not repeated; at most 8 tool steps per message; tool results reach the model inside `<tool_result>` data blocks.
+| Route | What it does |
+|---|---|
+| `GET /api/chat/conversations?limit=20&offset=0` | The user's conversations, newest first: `id`, `title`, `updated_at` |
+| `GET /api/chat/conversations/{id}` | The saved messages |
+| `DELETE /api/chat/conversations/{id}` | Deletes it with its messages and LLM call records |
+
+One turn at a time per conversation: a second message while one is running gets `409 CONVERSATION_BUSY`. An in-process set answers this fast; a lease column (`conversations.busy_until`, 3 minutes, renewed before each LLM call) covers other workers and ends by itself if a worker dies.
+
+The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn; totals above ₹2000 need a second yes in a later turn; a refused call is not repeated; at most 8 tool steps per message; tool results reach the model inside `<tool_result>` data blocks.
 
 ### Check the LLM keys
 
@@ -144,7 +152,7 @@ Set `GEMINI_API_KEY` and `GROQ_API_KEY` in `.env`, then from `backend`:
 python scripts/probe_llm.py
 ```
 
-It lists the models each key can use, sends one tool-calling request per model (plain and streaming), and prints the rate-limit headers. It never prints the keys. Put the chosen names in `GEMINI_MODEL` and `GROQ_MODEL`.
+It lists the models each key can use, sends one tool-calling request per model (plain and streaming), and prints the rate-limit headers. It never prints the keys. Put the working names, best first, in `GEMINI_MODELS` and `GROQ_MODELS` (comma lists).
 
 ## AI usage log
 
@@ -157,3 +165,4 @@ It lists the models each key can use, sends one tool-calling request per model (
 | 21 Dec 2026 | Claude (Opus 5.5) | Wrote M3: read the installed MCP SDK 2.4.0 source, then wrote the MCP server with the 8 tools and bearer auth, the description sanitizer, `max_price` and `safe_dish_count` in search, preview warnings, their tests (including a real SDK client over HTTP), and this README section. Checked them on a temporary local Postgres with Python 3.11. |
 | 21 Dec 2026 | Claude (Opus 5.5) | Added the `update_cart_item`, `remove_from_cart` and `clear_cart` MCP tools, changed the `track_order` hint, found that a higher cart quantity skipped the guardrails and fixed it in the cart service, and wrote the tests and README changes. |
 | 21 Dec 2026 | Claude (Opus 5.5) | Wrote M4a: the LLM client and Gemini-to-Groq fallback router, the agent loop with its code-level rules, chat routes and tables, the LLM probe script, and tests with a scripted fake LLM. Could not reach the Gemini or Groq APIs from its environment, so the model choice and rate limits wait for the probe output. |
+| 21 Dec 2026 | Claude (Opus 5.5) | Wrote M4b-1: the model chain with per-model cooldowns (from the user's probe results), conversation list and delete, the busy lock with a lease column, shorter tool definitions for the LLM, and their tests. Found and fixed a loop bug where text sent only in a final result was lost. Could not run the live test: its environment cannot reach the Gemini, Groq or Supabase hosts. |
