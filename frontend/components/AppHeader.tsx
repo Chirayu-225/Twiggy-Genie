@@ -15,9 +15,11 @@ export function AppHeader({ children }: { children?: React.ReactNode }) {
   return (
     <header className="flex items-center gap-2 border-b border-stone-200 bg-white px-3 py-2">
       {children}
-      <Link href="/chat" className="mr-auto whitespace-nowrap text-base font-bold text-orange-800 sm:text-lg">
+      {/* Hidden on very narrow phones, so the links fit on one line. */}
+      <Link href="/chat" className="hidden whitespace-nowrap text-base font-bold text-orange-800 min-[420px]:block sm:text-lg">
         Twiggy Genie
       </Link>
+      <span className="flex-1" />
       <nav aria-label="Main" className="flex items-center gap-0.5 whitespace-nowrap text-sm sm:gap-1">
         {LINKS.map((link) => (
           <Link
