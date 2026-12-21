@@ -2,10 +2,10 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.routes import auth
+from app.routes import auth, profile
 
 app = FastAPI(title="Twiggy Genie")
-for module in (auth,):
+for module in (auth, profile):
     app.include_router(module.router, prefix="/api")
 
 
