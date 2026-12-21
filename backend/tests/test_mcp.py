@@ -25,9 +25,11 @@ from app.db import SessionLocal
 from app.main import app
 from app.models import Confirmation
 
-TOOLS = {"search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"}
-READ_ONLY = {"search_restaurants", "get_menu", "view_cart", "track_order"}
-DOSA, CHICKEN, CHINESE, EGG_RICE = "D0001", "D0002", "D0051", "D0056"
+REQUIRED = {"search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"}
+CART_TOOLS = {"update_cart_item", "remove_from_cart", "clear_cart"}
+TOOLS = REQUIRED | CART_TOOLS
+READ_ONLY = {"search_restaurants", "get_menu", "view_cart"}
+DOSA, CHICKEN, JAIN_DISH, CHINESE, EGG_RICE = "D0001", "D0002", "D0005", "D0051", "D0056"
 R007_DISH, R058_DISH = "D0151", "D1426"  # first dish of each injected restaurant
 
 
@@ -96,7 +98,7 @@ def rest(http, token, method, path, **kwargs):
 
 # ---------- connection, auth, schemas ----------
 
-def test_lists_the_8_tools_with_schemas_and_hints(base_url, new_token):
+def test_lists_the_11_tools_with_schemas_and_hints(base_url, new_token):
     async def steps(client):
         return (await client.list_tools()).tools
 
@@ -107,7 +109,12 @@ def test_lists_the_8_tools_with_schemas_and_hints(base_url, new_token):
         assert tool.output_schema and tool.output_schema.get("type") == "object", name
         assert tool.description, name
         assert bool(tool.annotations.read_only_hint) is (name in READ_ONLY), name
+    assert len(tools) == 11
     assert tools["cancel_order"].annotations.destructive_hint is True
+    assert tools["track_order"].annotations.idempotent_hint is True
+    for name in CART_TOOLS:
+        assert tools[name].annotations.destructive_hint is True, name
+        assert "preview_order again" in tools[name].description, name
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong-token"}, {"Authorization": "Basic abc"}])
@@ -174,6 +181,106 @@ def test_plain_json_rpc_over_http(http, new_token):
     })
     assert call.status_code == 200
     assert call.json()["result"]["structuredContent"]["items"] == []
+
+
+# ---------- cart edit tools ----------
+
+def test_cart_edit_tools_work(base_url, new_token):
+    async def steps(client):
+        await client.call_tool("add_to_cart", {"dish_id": DOSA})
+        await client.call_tool("add_to_cart", {"dish_id": JAIN_DISH})
+        updated = ok(await client.call_tool("update_cart_item", {"dish_id": DOSA, "qty": 3}))
+        removed = ok(await client.call_tool("remove_from_cart", {"dish_id": JAIN_DISH}))
+        cleared = ok(await client.call_tool("clear_cart", {}))
+        return updated, removed, cleared
+
+    updated, removed, cleared = run(base_url, new_token(), steps)
+    assert updated["total"] == 343 * 3 + 286
+    assert [(i["dish_id"], i["qty"]) for i in removed["items"]] == [(DOSA, 3)] and removed["total"] == 1029
+    assert cleared == {"restaurant_id": None, "restaurant_name": None, "items": [], "total": 0, "item_count": 0}
+
+
+def test_cart_edit_tool_errors(base_url, new_token):
+    async def steps(client):
+        await client.call_tool("add_to_cart", {"dish_id": DOSA})
+        return [
+            error_code(await client.call_tool("update_cart_item", {"dish_id": JAIN_DISH, "qty": 2})),
+            error_code(await client.call_tool("remove_from_cart", {"dish_id": JAIN_DISH})),
+            (await client.call_tool("update_cart_item", {"dish_id": DOSA, "qty": 0})).is_error,
+            (await client.call_tool("update_cart_item", {"dish_id": DOSA, "qty": 21})).is_error,
+            ok(await client.call_tool("view_cart", {}))["items"][0]["qty"],
+        ]
+
+    assert run(base_url, new_token(), steps) == ["ITEM_NOT_IN_CART", "ITEM_NOT_IN_CART", True, True, 1]
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("update_cart_item", {"dish_id": DOSA, "qty": 2}),
+    ("update_cart_item", {"dish_id": DOSA, "qty": 1}),  # same qty: still a cart change
+    ("remove_from_cart", {"dish_id": JAIN_DISH}),
+    ("clear_cart", {}),
+])
+def test_cart_edits_void_the_confirmation(base_url, new_token, tool, args):
+    async def steps(client):
+        await client.call_tool("add_to_cart", {"dish_id": DOSA})
+        await client.call_tool("add_to_cart", {"dish_id": JAIN_DISH})
+        old = ok(await client.call_tool("preview_order", {}))["confirmation_id"]
+        ok(await client.call_tool(tool, args))
+        refused = error_code(await client.call_tool("place_order", {"confirmation_id": old}))
+        if tool == "clear_cart":
+            return refused, None
+        fresh = ok(await client.call_tool("preview_order", {}))["confirmation_id"]
+        return refused, ok(await client.call_tool("place_order", {"confirmation_id": fresh}))["status"]
+
+    assert run(base_url, new_token(budget=5000), steps) in (("CONFIRMATION_VOIDED", "PLACED"), ("CONFIRMATION_VOIDED", None))
+
+
+def test_update_cart_item_cannot_raise_an_unsafe_dish(base_url, new_token, http):
+    token = new_token()
+
+    async def add_chinese(client):
+        return ok(await client.call_tool("add_to_cart", {"dish_id": CHINESE, "qty": 2}))
+
+    run(base_url, token, add_chinese)
+    profile = rest(http, token, "GET", "/api/profile").json()
+    assert rest(http, token, "PUT", "/api/profile", json=profile | {"allergens": ["soy"]}).status_code == 200
+
+    async def steps(client):
+        raised = error_code(await client.call_tool("update_cart_item", {"dish_id": CHINESE, "qty": 3}))
+        after_raise = ok(await client.call_tool("view_cart", {}))["items"][0]["qty"]
+        lowered = ok(await client.call_tool("update_cart_item", {"dish_id": CHINESE, "qty": 1}))["items"][0]["qty"]
+        added = error_code(await client.call_tool("add_to_cart", {"dish_id": CHINESE}))
+        preview = error_code(await client.call_tool("preview_order", {}))
+        removed = ok(await client.call_tool("remove_from_cart", {"dish_id": CHINESE}))["items"]
+        return raised, after_raise, lowered, added, preview, removed
+
+    assert run(base_url, token, steps) == ("ALLERGEN_CONFLICT", 2, 1, "ALLERGEN_CONFLICT", "ALLERGEN_CONFLICT", [])
+
+
+def test_users_cannot_change_each_others_carts(base_url, new_token):
+    a, b = new_token(), new_token()
+
+    async def a_fills(client):
+        await client.call_tool("add_to_cart", {"dish_id": DOSA, "qty": 2})
+        return ok(await client.call_tool("preview_order", {}))["confirmation_id"]
+
+    cid = run(base_url, a, a_fills)
+
+    async def b_tries(client):
+        return [
+            error_code(await client.call_tool("update_cart_item", {"dish_id": DOSA, "qty": 5})),
+            error_code(await client.call_tool("remove_from_cart", {"dish_id": DOSA})),
+            ok(await client.call_tool("clear_cart", {}))["items"],  # clears only B's own (empty) cart
+        ]
+
+    assert run(base_url, b, b_tries) == ["ITEM_NOT_IN_CART", "ITEM_NOT_IN_CART", []]
+
+    async def a_checks(client):
+        cart = ok(await client.call_tool("view_cart", {}))
+        order = ok(await client.call_tool("place_order", {"confirmation_id": cid}))
+        return cart["items"][0]["qty"], order["status"]
+
+    assert run(base_url, a, a_checks) == (2, "PLACED")  # B's calls did not void A's id
 
 
 # ---------- guardrails through MCP ----------
