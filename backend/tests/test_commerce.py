@@ -251,6 +251,31 @@ def test_safe_dish_is_accepted(client, make_user, profile, dish_id):
     assert add(client, make_user(**profile), dish_id).status_code == 200
 
 
+def test_raising_a_qty_reruns_the_guardrails(client, make_user):
+    h = make_user()
+    add(client, h, CHINESE, 2)
+    profile = client.get("/api/profile", headers=h).json()
+    client.put("/api/profile", headers=h, json=profile | {"allergens": ["soy"]})  # allergy added later
+    raised = client.patch(f"/api/cart/items/{CHINESE}", headers=h, json={"qty": 3})
+    assert raised.status_code == 422 and code(raised) == "ALLERGEN_CONFLICT"
+    assert cart(client, h)["items"][0]["qty"] == 2
+    assert client.patch(f"/api/cart/items/{CHINESE}", headers=h, json={"qty": 1}).status_code == 200
+    assert client.patch(f"/api/cart/items/{CHINESE}", headers=h, json={"qty": 1}).status_code == 200  # same qty
+    assert client.delete(f"/api/cart/items/{CHINESE}", headers=h).status_code == 200
+
+
+def test_raising_a_qty_in_a_closed_restaurant_is_refused(client, make_user):
+    h = make_user()
+    add(client, h, DOSA)
+    try:
+        with SessionLocal() as session, session.begin():
+            session.execute(update(Restaurant).where(Restaurant.id == "R001").values(is_open=False))
+        assert code(client.patch(f"/api/cart/items/{DOSA}", headers=h, json={"qty": 2})) == "RESTAURANT_CLOSED"
+    finally:
+        with SessionLocal() as session, session.begin():
+            session.execute(update(Restaurant).where(Restaurant.id == "R001").values(is_open=True))
+
+
 def test_closed_restaurant_refuses_add(client, make_user):
     h = make_user()
     response = add(client, h, CLOSED_DISH)

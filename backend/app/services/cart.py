@@ -133,6 +133,12 @@ def set_item_qty(session: Session, user: User, dish_id: str, qty: int, now: date
     ensure_qty(qty)
     lock_user(session, user)
     cart, item = _item(session, user, dish_id)
+    if qty > item.qty:
+        # A higher quantity is the same as adding more: run the add checks again, because the
+        # profile or the restaurant may have changed since the dish went into the cart.
+        # Lowering a quantity is always allowed, so a user can reduce an unsafe item.
+        ensure_dish_allowed(session.get(Dish, dish_id), load_profile(session, user))
+        ensure_open(session.get(Restaurant, cart.restaurant_id))
     item.qty = qty
     return _changed(session, user, cart, now)
 
