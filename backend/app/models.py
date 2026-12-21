@@ -113,6 +113,7 @@ class Confirmation(Base):
     total: Mapped[int]
     expires_at: Mapped[datetime]
     used_at: Mapped[datetime | None]
+    voided_at: Mapped[datetime | None]  # set when the cart changes or a newer preview is made
 
 
 class Order(Base):
