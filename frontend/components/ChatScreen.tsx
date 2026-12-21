@@ -5,6 +5,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, ApiError, goToLogin, tokenStore } from "@/lib/api";
 import { streamChat } from "@/lib/chat";
 import { chatReducer, historyToMessages, initialChatState } from "@/lib/chatState";
+import { decideScroll, distanceFromBottom } from "@/lib/scroll";
 import type { Cart, ConversationSummary, HistoryMessage, Order } from "@/lib/types";
 import { AppHeader } from "./AppHeader";
 import { CartPanel } from "./CartPanel";
@@ -24,7 +25,11 @@ export function ChatScreen() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [panel, setPanel] = useState<"none" | "chats" | "cart">("none");
   const abort = useRef<AbortController | null>(null);
-  const bottom = useRef<HTMLDivElement | null>(null);
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const content = useRef<HTMLDivElement | null>(null);
+  // Distance from the bottom at the last scroll event: where the user was before new content arrived.
+  const lastDistance = useRef(0);
+  const [hasNew, setHasNew] = useState(false);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -38,6 +43,7 @@ export function ChatScreen() {
     async (id: number) => {
       try {
         const saved = await api<{ messages: HistoryMessage[] }>(`/api/chat/conversations/${id}`);
+        lastDistance.current = 0; // a chat that was just opened starts at the bottom
         dispatch({ type: "history", conversationId: id, messages: historyToMessages(saved.messages) });
       } catch {
         dispatch({ type: "reset" });
@@ -62,14 +68,41 @@ export function ChatScreen() {
     if (first > 0) void loadConversation(first);
   }, [router, loadConversation]);
 
+  // Any growth of the message area (streamed text, tool rows, the preview card) follows the scroll rule.
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
-  }, [state.messages]);
+    const box = scroller.current;
+    const inner = content.current;
+    if (!box || !inner) return;
+    const observer = new ResizeObserver(() => {
+      if (decideScroll(lastDistance.current) === "scroll") {
+        box.scrollTop = box.scrollHeight;
+        lastDistance.current = 0;
+      } else {
+        setHasNew(true);
+      }
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, []);
+
+  function onScroll() {
+    if (!scroller.current) return;
+    lastDistance.current = distanceFromBottom(scroller.current);
+    if (decideScroll(lastDistance.current) === "scroll") setHasNew(false);
+  }
+
+  function jumpToBottom() {
+    const box = scroller.current;
+    if (box) box.scrollTop = box.scrollHeight;
+    lastDistance.current = 0;
+    setHasNew(false);
+  }
 
   async function send(text: string) {
     const message = text.trim();
     if (!message || state.streaming) return;
     const isNew = state.conversationId === null;
+    lastDistance.current = 0; // the user's own message always scrolls to the bottom
     dispatch({ type: "send", text: message });
     const controller = new AbortController();
     abort.current = controller;
@@ -96,6 +129,8 @@ export function ChatScreen() {
   }
 
   function startNew() {
+    lastDistance.current = 0;
+    setHasNew(false);
     dispatch({ type: "reset" });
     setPanel("none");
     router.push("/chat");
@@ -153,7 +188,9 @@ export function ChatScreen() {
         <aside className="hidden w-64 shrink-0 border-r border-stone-200 bg-white md:block">{sidebar}</aside>
 
         <main className="flex min-w-0 flex-1 flex-col">
-          <div className="flex-1 overflow-y-auto px-3 py-4 md:px-6">
+          <div className="relative flex min-h-0 flex-1 flex-col">
+          <div ref={scroller} onScroll={onScroll} className="flex-1 overflow-y-auto px-3 py-4 md:px-6">
+            <div ref={content}>
             {state.messages.length === 0 ? (
               <div className="mx-auto mt-10 max-w-lg text-center">
                 <h1 className="text-2xl font-semibold">What would you like to eat?</h1>
@@ -185,7 +222,17 @@ export function ChatScreen() {
                 />
               </div>
             )}
-            <div ref={bottom} />
+            </div>
+          </div>
+          {hasNew && (
+            <button
+              type="button"
+              onClick={jumpToBottom}
+              className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-orange-300 bg-white px-3 py-1.5 text-sm shadow hover:bg-orange-50"
+            >
+              New messages ↓
+            </button>
+          )}
           </div>
           <div className="border-t border-stone-200 bg-white p-3">
             <Composer streaming={state.streaming} onSend={send} onStop={() => abort.current?.abort()} />
