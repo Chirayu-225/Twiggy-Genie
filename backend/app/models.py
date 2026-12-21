@@ -2,8 +2,10 @@
 
 from datetime import datetime
 
+from typing import Any
+
 from sqlalchemy import CheckConstraint, ForeignKey, MetaData, Text, func, text
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import DateTime
 
@@ -139,3 +141,49 @@ class OrderItem(Base):
     name: Mapped[str]
     price: Mapped[int]
     qty: Mapped[int]
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str]
+    # Agent loop state: turn number, preview ids per turn, second-confirmation flags
+    state: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    __table_args__ = (one_of("role", ("user", "assistant", "tool")),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    turn: Mapped[int]
+    role: Mapped[str]
+    content: Mapped[str] = mapped_column(server_default=text("''"))
+    tool_calls: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)  # assistant tool calls, as sent by the model
+    tool_call_id: Mapped[str | None]
+    tool_name: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class LLMCall(Base):
+    """One request to an LLM provider, for the eval numbers (tokens, latency, cost)."""
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), index=True)
+    turn: Mapped[int]
+    provider: Mapped[str]
+    model: Mapped[str]
+    status: Mapped[str]  # ok or error
+    error_kind: Mapped[str | None]
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    latency_ms: Mapped[int]
+    cost: Mapped[float]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
