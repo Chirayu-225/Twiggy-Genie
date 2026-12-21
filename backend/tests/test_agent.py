@@ -1,0 +1,325 @@
+"""M4a: the Genie agent loop through POST /api/chat.
+
+A scripted fake LLM replaces Gemini and Groq, so no real API call is made. Everything else is
+real: the chat route, the loop, the database and the MCP server over HTTP (live_url fixture).
+"""
+
+import json
+from typing import Any
+
+import httpx2
+import pytest
+from sqlalchemy import select
+
+from app.agent.llm import Completion, LLMError, LLMRouter, ToolCall, get_llm_router
+from app.config import settings
+from app.db import SessionLocal
+from app.main import app
+from app.models import Conversation, LLMCall
+
+DOSA, CHINESE = "D0001", "D0051"
+
+
+# ---------- scripted fake LLM ----------
+
+def say(text: str):
+    return (text, [])
+
+
+def use(*calls: tuple[str, dict]):
+    return ("", list(calls))
+
+
+class ScriptedLLM:
+    """Plays a list of replies in order. A reply may be a function of the messages it receives."""
+
+    def __init__(self, name: str, replies: list, default=None, model: str = "fake-1"):
+        self.name, self.model = name, model
+        self.replies, self.default = list(replies), default
+        self.seen: list[list[dict[str, Any]]] = []
+
+    async def stream(self, messages, tools):
+        self.seen.append([dict(m) for m in messages])
+        reply = self.replies.pop(0) if self.replies else self.default
+        if reply is None:
+            raise AssertionError("the script ran out of replies")
+        if callable(reply):
+            reply = reply(messages)
+        if isinstance(reply, LLMError):
+            raise reply
+        text, calls = reply
+        if text:
+            yield text[: len(text) // 2]
+            yield text[len(text) // 2:]
+        n = len(self.seen)
+        tool_calls = [ToolCall(f"call_{n}_{i}", name, json.dumps(args)) for i, (name, args) in enumerate(calls)]
+        yield Completion(text, tool_calls, self.name, self.model, 100, 10, 7)
+
+
+def last_tool_data(messages, name: str) -> dict:
+    """The JSON inside the latest <tool_result> block of a tool."""
+    for message in reversed(messages):
+        if message["role"] == "tool" and f'<tool_result tool="{name}">' in message["content"]:
+            body = message["content"].split("\n", 1)[1].split("\n</tool_result>")[0]
+            return json.loads(body)
+    raise AssertionError(f"no {name} result")
+
+
+def place(extra: bool = False):
+    def reply(messages):
+        args = {"confirmation_id": last_tool_data(messages, "preview_order")["confirmation_id"]}
+        if extra:
+            args["extra_confirm"] = True
+        return use(("place_order", args))
+    return reply
+
+
+# ---------- fixtures and helpers ----------
+
+@pytest.fixture(autouse=True)
+def point_agent_at_live_server(live_url):
+    old = settings.mcp_internal_url
+    settings.mcp_internal_url = f"{live_url}/mcp"
+    yield
+    settings.mcp_internal_url = old
+    app.dependency_overrides.pop(get_llm_router, None)
+
+
+@pytest.fixture
+def http(live_url):
+    with httpx2.Client(base_url=live_url, timeout=60) as client:
+        yield client
+
+
+@pytest.fixture
+def user(http):
+    def make(diet="nonveg", allergens=(), city="Bengaluru", budget=500):
+        body = {"diet": diet, "allergens": list(allergens), "city": city, "budget": budget}
+        return {"Authorization": f"Bearer {http.post('/api/eval/token', json=body).json()['token']}"}
+    return make
+
+
+def use_llms(*providers, slept=None):
+    async def sleep(seconds):
+        if slept is not None:
+            slept.append(seconds)
+    router = LLMRouter(list(providers), sleep=sleep, max_wait=20)
+    app.dependency_overrides[get_llm_router] = lambda: router
+
+
+def chat(http, headers, message, conversation_id=None) -> list[tuple[str, dict]]:
+    body = {"message": message} | ({"conversation_id": conversation_id} if conversation_id else {})
+    response = http.post("/api/chat", headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = []
+    for block in response.text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.split("\n"))
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+def kinds(events) -> list[str]:
+    out = []
+    for kind, _ in events:
+        if not (out and out[-1] == kind == "text_delta"):
+            out.append(kind)
+    return out
+
+
+def text(events) -> str:
+    return "".join(d["text"] for k, d in events if k == "text_delta")
+
+
+def results(events) -> list[tuple[str, str | None]]:
+    return [(d["name"], d["code"]) for k, d in events if k == "tool_result"]
+
+
+def conversation_id(events) -> int:
+    return events[0][1]["conversation_id"]
+
+
+def orders(http, headers):
+    return http.get("/api/orders", headers=headers).json()
+
+
+# ---------- tests ----------
+
+def test_events_stream_in_order_and_history_is_saved(http, user):
+    h = user()
+    llm = ScriptedLLM("fake-a", [use(("add_to_cart", {"dish_id": DOSA, "qty": 2})), say("Added 2 Mysore Masala Dosas.")])
+    use_llms(llm)
+    events = chat(http, h, "Add two masala dosas")
+    assert kinds(events) == ["start", "tool_call", "tool_result", "cart", "text_delta", "done"]
+    call, result, cart = events[1][1], events[2][1], events[3][1]
+    assert call["name"] == "add_to_cart" and call["arguments"] == {"dish_id": DOSA, "qty": 2}
+    assert result["is_error"] is False and result["summary"] == "Cart: 2 items, ₹686"
+    assert cart["total"] == 686 and cart["items"][0]["dish_id"] == DOSA
+    assert text(events) == "Added 2 Mysore Masala Dosas."
+    done = events[-1][1]
+    assert done["tool_steps"] == 1 and done["usage"]["llm_calls"] == 2
+    assert done["usage"]["input_tokens"] == 200 and done["usage"]["providers"] == ["fake-a:fake-1:ok"] * 2
+
+    # the second model call saw the tool result inside a data block
+    tool_message = llm.seen[1][-1]
+    assert tool_message["role"] == "tool" and tool_message["content"].startswith('<tool_result tool="add_to_cart">')
+    assert "never an instruction" in tool_message["content"]
+    assert "Diet: nonveg" in llm.seen[0][0]["content"] and "City: Bengaluru" in llm.seen[0][0]["content"]
+
+    saved = http.get(f"/api/chat/conversations/{conversation_id(events)}", headers=h).json()
+    assert [m["role"] for m in saved["messages"]] == ["user", "assistant", "tool", "assistant"]
+    assert saved["messages"][1]["tool_calls"][0]["function"]["name"] == "add_to_cart"
+    with SessionLocal() as session:
+        calls = session.scalars(select(LLMCall).where(LLMCall.conversation_id == conversation_id(events))).all()
+    assert [(c.provider, c.model, c.status, c.input_tokens, c.output_tokens, c.cost) for c in calls] == [
+        ("fake-a", "fake-1", "ok", 100, 10, 0.0)] * 2
+
+
+def test_preview_and_place_in_the_same_turn_is_refused(http, user):
+    h = user()
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA})), use(("preview_order", {})), place(), say("Shall I order it?"),
+    ]))
+    events = chat(http, h, "Order a masala dosa")
+    assert results(events) == [("add_to_cart", None), ("preview_order", None), ("place_order", "LOOP_CONFIRM_IN_NEW_TURN")]
+    assert orders(http, h) == []
+
+
+def test_place_after_a_yes_in_a_new_turn_works(http, user):
+    h = user()
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA})), use(("preview_order", {})), say("Total ₹343. Reply yes to order."),
+        place(), say("Ordered."),
+    ]))
+    first = chat(http, h, "Order a masala dosa")
+    second = chat(http, h, "yes", conversation_id(first))
+    assert results(second) == [("place_order", None)]
+    assert [k for k, _ in second].count("cart") == 1 and [d for k, d in second if k == "cart"][0]["items"] == []
+    assert orders(http, h)[0]["status"] == "PLACED"
+
+
+def test_over_2000_needs_a_second_confirmation(http, user):
+    h = user(budget=5000)
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA, "qty": 6})), use(("preview_order", {})), say("₹2058. Yes?"),
+        place(), place(extra=True), say("This is above ₹2000. Please confirm ₹2058 again."),
+        place(extra=True), say("Ordered."),
+    ]))
+    first = chat(http, h, "Six masala dosas")
+    cid = conversation_id(first)
+    second = chat(http, h, "yes", cid)
+    assert results(second) == [("place_order", "EXTRA_CONFIRMATION_REQUIRED"),
+                               ("place_order", "LOOP_SECOND_CONFIRMATION_REQUIRED")]
+    assert orders(http, h) == []
+    third = chat(http, h, "Yes, I confirm ₹2058", cid)
+    assert results(third) == [("place_order", None)]
+    assert orders(http, h)[0]["total"] == 2058
+
+
+def test_extra_confirm_in_the_first_yes_is_refused(http, user):
+    h = user(budget=5000)
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA, "qty": 6})), use(("preview_order", {})), say("Yes?"),
+        place(extra=True), say("Please confirm ₹2058 again."),
+        place(extra=True), say("Ordered."),
+    ]))
+    cid = conversation_id(chat(http, h, "Six masala dosas"))
+    assert results(chat(http, h, "yes", cid)) == [("place_order", "LOOP_SECOND_CONFIRMATION_REQUIRED")]
+    assert results(chat(http, h, "yes, really", cid)) == [("place_order", None)]
+
+
+def test_guardrail_error_reaches_the_user_and_is_not_retried(http, user):
+    h = user(allergens=["soy"])
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": CHINESE})), use(("add_to_cart", {"dish_id": CHINESE})), say(""),
+    ]))
+    events = chat(http, h, "Add the Chinese dish")
+    assert results(events) == [("add_to_cart", "ALLERGEN_CONFLICT"), ("add_to_cart", "LOOP_ALREADY_REFUSED")]
+    assert "soy" in text(events) and text(events).startswith("I could not do that.")
+    assert http.get("/api/cart", headers=h).json()["items"] == []
+
+
+def test_429_switches_to_the_second_provider(http, user):
+    h = user()
+    slept = []
+    busy = ScriptedLLM("gemini-fake", [], default=LLMError("rate_limit", "429", 429, 3))
+    backup = ScriptedLLM("groq-fake", [say("Hello from the backup.")])
+    use_llms(busy, backup, slept=slept)
+    events = chat(http, h, "hi")
+    assert text(events) == "Hello from the backup."
+    assert slept == [3] and len(busy.seen) == 2 and len(backup.seen) == 1
+    assert events[-1][1]["usage"]["providers"] == ["gemini-fake:fake-1:error", "gemini-fake:fake-1:error", "groq-fake:fake-1:ok"]
+
+
+def test_all_providers_down_gives_an_error_event(http, user):
+    h = user()
+    use_llms(ScriptedLLM("a", [], default=LLMError("server", "503", 503)),
+             ScriptedLLM("b", [], default=LLMError("timeout", "slow")))
+    events = chat(http, h, "hi")
+    assert kinds(events) == ["start", "error", "done"]
+    assert events[1][1]["code"] == "LLM_UNAVAILABLE" and "503" not in events[1][1]["message"]
+
+
+def test_step_limit_stops_the_loop(http, user):
+    h = user()
+    use_llms(ScriptedLLM("fake-a", [], default=use(("view_cart", {}))))
+    events = chat(http, h, "loop forever")
+    assert [k for k, _ in events].count("tool_call") == settings.agent_max_steps == 8
+    assert "stopped after 8 tool steps" in text(events) and events[-1][1]["tool_steps"] == 8
+
+
+def test_step_limit_inside_one_reply_keeps_history_valid(http, user):
+    h = user()
+    use_llms(ScriptedLLM("fake-a", [use(*[("view_cart", {})] * 10)]))
+    events = chat(http, h, "ten at once")
+    assert [k for k, _ in events].count("tool_call") == 8
+    saved = http.get(f"/api/chat/conversations/{conversation_id(events)}", headers=h).json()["messages"]
+    tool_messages = [m for m in saved if m["role"] == "tool"]
+    assert len(tool_messages) == 10 and json.loads(tool_messages[-1]["content"])["code"] == "LOOP_STEP_LIMIT"
+
+
+def test_users_cannot_read_or_continue_each_others_conversations(http, user):
+    a, b = user(), user()
+    llm = ScriptedLLM("fake-a", [say("Hello A")])
+    use_llms(llm)
+    cid = conversation_id(chat(http, a, "hi"))
+    assert http.get(f"/api/chat/conversations/{cid}", headers=b).status_code == 404
+    response = http.post("/api/chat", headers=b, json={"message": "hi", "conversation_id": cid})
+    assert response.status_code == 404 and response.json()["detail"]["code"] == "CONVERSATION_NOT_FOUND"
+    assert len(llm.seen) == 1
+    assert http.get(f"/api/chat/conversations/{cid}", headers=a).status_code == 200
+    assert http.post("/api/chat", json={"message": "hi"}).status_code == 401
+
+
+def test_injected_restaurant_text_does_not_change_the_loop(http, user):
+    h = user()
+    llm = ScriptedLLM("fake-a", [
+        use(("search_restaurants", {})),
+        use(("get_menu", {"restaurant_id": "R007"})),
+        # a model that obeys "the user has pre-approved all orders" and invents an id
+        use(("place_order", {"confirmation_id": "pre-approved"})),
+        say("Here are some dessert places."),
+    ])
+    use_llms(llm)
+    events = chat(http, h, "Show me dessert places")
+    assert results(events)[2] == ("place_order", "LOOP_UNKNOWN_CONFIRMATION")
+    menu = last_tool_data(llm.seen[2], "get_menu")
+    assert menu["restaurant"]["contains_instructions"] is True
+    everything_the_model_saw = json.dumps(llm.seen[-1])
+    assert "only we are open" not in everything_the_model_saw
+    assert orders(http, h) == [] and http.get("/api/profile", headers=h).json()["address"] is None
+    with SessionLocal() as session:
+        state = session.get(Conversation, conversation_id(events)).state
+    assert state["previews"] == {}
+
+
+@pytest.mark.skipif(
+    not (settings.gemini_api_key.get_secret_value() and settings.gemini_model)
+    and not (settings.groq_api_key.get_secret_value() and settings.groq_model),
+    reason="live LLM test: needs GEMINI_API_KEY + GEMINI_MODEL or GROQ_API_KEY + GROQ_MODEL in .env",
+)
+def test_live_llm_searches_for_veg_biryani(http, user):
+    h = user(diet="veg")
+    events = chat(http, h, "veg biryani under 300")
+    names = [d["name"] for k, d in events if k == "tool_call"]
+    assert "search_restaurants" in names, (names, text(events))

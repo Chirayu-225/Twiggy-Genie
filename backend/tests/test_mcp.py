@@ -1,28 +1,21 @@
 """M3: the MCP server, tested with the SDK's own client over real HTTP.
 
-A uvicorn server runs the app on a free local port for this module. These tests never use
-the TestClient fixture: each app lifespan builds its own MCP session manager, and two
-lifespans in different event loops must not run at the same time.
+The app runs on a free local port (the live_url fixture in conftest.py).
 """
 
 import json
-import socket
-import threading
-import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 import anyio
 import httpx2
 import pytest
-import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import func, select
 
 import app.mcp_server as mcp_server
 from app.db import SessionLocal
-from app.main import app
 from app.models import Confirmation
 
 REQUIRED = {"search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order"}
@@ -34,21 +27,8 @@ R007_DISH, R058_DISH = "D0151", "D1426"  # first dish of each injected restauran
 
 
 @pytest.fixture(scope="module")
-def base_url():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    for _ in range(200):
-        if server.started:
-            break
-        time.sleep(0.05)
-    assert server.started
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join(timeout=10)
+def base_url(live_url):
+    return live_url
 
 
 @pytest.fixture
