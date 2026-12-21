@@ -10,7 +10,9 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
   trailingSlash: false,
   poweredByHeader: false,
+  // Without this, Next.js picks a package-lock.json above the repo as the workspace root and warns.
   turbopack: {
+    root: __dirname,
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],
