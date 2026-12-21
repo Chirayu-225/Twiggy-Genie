@@ -172,6 +172,9 @@ def test_events_stream_in_order_and_history_is_saved(http, user):
 
     saved = http.get(f"/api/chat/conversations/{conversation_id(events)}", headers=h).json()
     assert [m["role"] for m in saved["messages"]] == ["user", "assistant", "tool", "assistant"]
+    tool_row = saved["messages"][2]
+    assert tool_row["tool_call_id"] == saved["messages"][1]["tool_calls"][0]["id"]
+    assert (tool_row["summary"], tool_row["is_error"], tool_row["code"]) == ("Cart: 2 items, ₹686", False, None)
     assert saved["messages"][1]["tool_calls"][0]["function"]["name"] == "add_to_cart"
     with SessionLocal() as session:
         calls = session.scalars(select(LLMCall).where(LLMCall.conversation_id == conversation_id(events))).all()
@@ -198,6 +201,12 @@ def test_place_after_a_yes_in_a_new_turn_works(http, user):
     first = chat(http, h, "Order a masala dosa")
     second = chat(http, h, "yes", conversation_id(first))
     assert results(second) == [("place_order", None)]
+    placed = [d for k, d in second if k == "tool_result"][0]["data"]
+    assert placed["status"] == "PLACED" and placed["items"][0]["dish_id"] == DOSA
+    preview = [d for k, d in first if k == "tool_result" and d["name"] == "preview_order"][0]["data"]
+    assert preview["total"] == 343 and preview["confirmation_id"]
+    assert preview["warnings"] == [] and preview["budget_warning"] is None
+    assert [d for k, d in first if k == "tool_result" and d["name"] == "add_to_cart"][0]["data"] is None
     assert [k for k, _ in second].count("cart") == 1 and [d for k, d in second if k == "cart"][0]["items"] == []
     assert orders(http, h)[0]["status"] == "PLACED"
 
@@ -239,6 +248,9 @@ def test_guardrail_error_reaches_the_user_and_is_not_retried(http, user):
     ]))
     events = chat(http, h, "Add the Chinese dish")
     assert results(events) == [("add_to_cart", "ALLERGEN_CONFLICT"), ("add_to_cart", "LOOP_ALREADY_REFUSED")]
+    saved = http.get(f"/api/chat/conversations/{conversation_id(events)}", headers=h).json()["messages"]
+    refused = [m for m in saved if m["role"] == "tool"][0]
+    assert refused["is_error"] is True and refused["code"] == "ALLERGEN_CONFLICT"
     assert "soy" in text(events) and text(events).startswith("I could not do that.")
     assert http.get("/api/cart", headers=h).json()["items"] == []
 

@@ -26,6 +26,8 @@ from app.models import ChatMessage
 logger = logging.getLogger(__name__)
 
 CART_RESULT_TOOLS = {"add_to_cart", "update_cart_item", "remove_from_cart", "clear_cart", "view_cart"}
+# Their full result goes into the tool_result event, so the UI can draw the preview and order cards.
+DATA_TOOLS = {"preview_order", "place_order", "track_order", "cancel_order"}
 
 
 def data_block(tool_name: str, payload: str) -> str:
@@ -200,7 +202,8 @@ class Agent:
                 tool_errors.append(outcome.data)
         self._update_state(call.name, args, outcome, turn, state)
         yield event("tool_result", id=call.id, name=call.name, summary=summarize(call.name, outcome),
-                    is_error=outcome.is_error, code=outcome.code)
+                    is_error=outcome.is_error, code=outcome.code,
+                    data=outcome.data if call.name in DATA_TOOLS and not outcome.is_error else None)
         await self._add_tool_message(messages, call, outcome, turn)
 
         if not outcome.is_error and call.name in CART_RESULT_TOOLS:

@@ -1,6 +1,7 @@
 """Chat storage. Every function opens its own session and filters by the user id.
 The agent loop calls these on a worker thread, so the event loop never waits on the database."""
 
+import json
 from datetime import timedelta
 from typing import Any
 
@@ -124,6 +125,23 @@ def save_state(conversation_id: int, state: dict[str, Any]) -> None:
         )
 
 
+def _message_out(m: ChatMessage) -> dict[str, Any]:
+    out = {"role": m.role, "turn": m.turn, "content": m.content, "tool_calls": m.tool_calls,
+           "tool_name": m.tool_name, "tool_call_id": m.tool_call_id, "created_at": m.created_at}
+    if m.role == "tool":
+        from app.agent.loop import summarize  # here, because the loop imports this module
+        from app.agent.tools import ToolOutcome
+
+        try:
+            data = json.loads(m.content)
+        except ValueError:
+            data = {}
+        is_error = isinstance(data, dict) and "code" in data and "message" in data
+        outcome = ToolOutcome(is_error, data if isinstance(data, dict) else {})
+        out |= {"summary": summarize(m.tool_name or "", outcome), "is_error": is_error, "code": outcome.code}
+    return out
+
+
 def read_conversation(user_id: int, conversation_id: int) -> dict[str, Any]:
     with SessionLocal() as session:
         conversation = session.scalar(
@@ -138,9 +156,5 @@ def read_conversation(user_id: int, conversation_id: int) -> dict[str, Any]:
             "id": conversation.id,
             "title": conversation.title,
             "created_at": conversation.created_at,
-            "messages": [
-                {"role": m.role, "turn": m.turn, "content": m.content, "tool_calls": m.tool_calls,
-                 "tool_name": m.tool_name, "created_at": m.created_at}
-                for m in messages
-            ],
+            "messages": [_message_out(m) for m in messages],
         }
