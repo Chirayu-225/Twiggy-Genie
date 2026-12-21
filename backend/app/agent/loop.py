@@ -120,11 +120,15 @@ class Agent:
             tools = await self.toolbox.openai_tools()
             while True:
                 completion: Completion | None = None
+                streamed = False
                 async for item in self.router.stream(messages, tools, record):
                     if isinstance(item, str):
+                        streamed = True
                         yield event("text_delta", text=item)
                     else:
                         completion = item
+                if completion.text and not streamed:  # text that came only in the final result
+                    yield event("text_delta", text=completion.text)
                 answer += completion.text
                 calls = [c.to_message() for c in completion.tool_calls]
                 messages.append({"role": "assistant", "content": completion.text, **({"tool_calls": calls} if calls else {})})
