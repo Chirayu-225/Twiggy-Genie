@@ -23,3 +23,4 @@ pytest -v
 |---|---|---|
 | 21 Dec 2026 | Claude (Sonnet 5.5) | Created the project skeleton: FastAPI `/health` app, `pyproject.toml`, `.gitignore`, `.env.example`, this README stub, dataset extraction, and the commits. |
 | 21 Dec 2026 | Claude (Sonnet 5.5) | Wrote the database models, Alembic migration, seed script, seed tests and setup steps. Checked them on a temporary local Postgres. |
+| 21 Dec 2026 | Claude (Sonnet 5.5) | Wrote M1: signup, login, bearer token check, profile routes, eval token route and their tests. Checked them on a temporary local Postgres. |
