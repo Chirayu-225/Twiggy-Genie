@@ -21,7 +21,8 @@ MAX_PARAM_NOTE = 40  # longer parameter descriptions are dropped; the tool descr
 # system prompt, instead of in every tool on every call.
 LLM_DESCRIPTIONS = {
     "search_restaurants": "Restaurants in the user's city (or `city`), best rated first. Closed ones have is_open "
-                          "false. safe_dish_count = dishes safe for the user that pass the filters. Prices in rupees.",
+                          "false. safe_dish_count = dishes safe for the user that pass the filters. Prices in rupees. "
+                          "If count is 0, explain no_results_hint.reason.",
     "get_menu": "Dishes of one restaurant (id like R001). Offer only dishes with safe_for_user true, by dish id.",
     "add_to_cart": "Add a dish by dish id (never a name), qty 1-20. Adds to any qty already in the cart.",
     "view_cart": "The cart: items with dish ids, and total.",

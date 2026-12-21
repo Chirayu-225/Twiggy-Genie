@@ -102,7 +102,7 @@ The server has 11 tools. The first 8 are the required ones; their names and beha
 
 | Tool | What it does |
 |---|---|
-| `search_restaurants` | Restaurants in the user's city, highest rating first, with `eta_minutes` and `safe_dish_count` |
+| `search_restaurants` | Restaurants in the user's city, highest rating first, with `eta_minutes` and `safe_dish_count`. `cuisine` matches by whole words in any letter case (`chinese` matches `Indo-Chinese`). When nothing matches, `no_results_hint` gives the cause, a plain reason and the filters used. The hint only reports; no safety rule is relaxed. The REST route `GET /api/restaurants` returns the same `{count, restaurants, no_results_hint}` object |
 | `get_menu` | A restaurant's dishes, each with `safe_for_user` and `unsafe_reasons` |
 | `add_to_cart` | Adds a dish by id after the allergen, diet and open checks |
 | `view_cart` | Items and total |

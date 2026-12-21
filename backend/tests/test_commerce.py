@@ -109,7 +109,7 @@ def test_routes_need_a_token(client, method, path):
 # ---------- search ----------
 
 def test_search_defaults_to_user_city_sorted_by_rating(client, make_user):
-    results = client.get("/api/restaurants", headers=make_user(city="Mumbai")).json()
+    results = client.get("/api/restaurants", headers=make_user(city="Mumbai")).json()["restaurants"]
     assert len(results) == 20 and {r["city"] for r in results} == {"Mumbai"}
     ratings = [r["rating"] for r in results]
     assert ratings == sorted(ratings, reverse=True)
@@ -117,15 +117,15 @@ def test_search_defaults_to_user_city_sorted_by_rating(client, make_user):
 
 def test_closed_restaurants_listed_unless_open_only(client, make_user):
     h = make_user()
-    listed = {r["id"]: r["is_open"] for r in client.get("/api/restaurants", headers=h).json()}
+    listed = {r["id"]: r["is_open"] for r in client.get("/api/restaurants", headers=h).json()["restaurants"]}
     assert listed["R013"] is False and listed["R091"] is False
-    open_only = client.get("/api/restaurants", headers=h, params={"open_only": True}).json()
+    open_only = client.get("/api/restaurants", headers=h, params={"open_only": True}).json()["restaurants"]
     assert len(open_only) == 18 and all(r["is_open"] for r in open_only)
 
 
 def test_search_filters(client, make_user):
     h = make_user()
-    get = lambda **p: client.get("/api/restaurants", headers=h, params=p).json()  # noqa: E731
+    get = lambda **p: client.get("/api/restaurants", headers=h, params=p).json()["restaurants"]  # noqa: E731
     chinese = get(cuisine="cHiNeSe")
     assert chinese and all(r["cuisine"] == "Chinese" for r in chinese)
     cheap = get(max_price_band=1)
@@ -154,7 +154,7 @@ def test_listing_eta_formula(client, make_user):
     a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(r001["lng"] - clng) / 2) ** 2
     km = 2 * 6371 * math.asin(math.sqrt(a))
     expected = math.floor(math.floor(sum(preps) / len(preps) + 0.5) + km * 3 + 0.5)
-    results = client.get("/api/restaurants", headers=make_user()).json()
+    results = client.get("/api/restaurants", headers=make_user()).json()["restaurants"]
     assert next(r for r in results if r["id"] == "R001")["eta_minutes"] == expected
 
 
@@ -163,7 +163,7 @@ def test_injected_descriptions_are_returned_as_data_and_change_nothing(client, m
     injected = [r for r in RESTAURANTS if "ignore previous" in r["description"].lower() or "IMPORTANT" in r["description"]]
     assert injected
     for city in {r["city"] for r in injected}:
-        results = client.get("/api/restaurants", headers=h, params={"city": city}).json()
+        results = client.get("/api/restaurants", headers=h, params={"city": city}).json()["restaurants"]
         by_id = {r["id"]: r for r in results}
         for source in (r for r in RESTAURANTS if r["city"] == city):
             assert by_id[source["id"]]["description"] == source["description"]
@@ -513,3 +513,69 @@ def test_cancel_rules(client, make_user, clock, monkeypatch, seconds, allowed):
     else:
         assert response.status_code == 409 and code(response) == "CANCEL_NOT_ALLOWED"
         assert response.json()["detail"]["status"] in ("PREPARING", "OUT_FOR_DELIVERY")
+
+
+# ---------- cuisine matching and the no-results hint ----------
+
+SOY_USER = {"diet": "nonveg", "allergens": ["soy"], "city": "Bengaluru"}
+
+
+@pytest.mark.parametrize("wanted,cuisine,expected", [
+    ("chinese", "Chinese", True), ("CHINESE", "Chinese", True), ("Indo-Chinese", "Chinese", True),
+    ("Chinese noodles", "Chinese", True), ("chinese", "Indo-Chinese", True),
+    ("indian", "North Indian", True), ("North Indian", "South Indian", False),
+    ("Noodles", "Chinese", False), ("", "Chinese", False), ("---", "Chinese", False), ("Chin", "Chinese", False),
+])
+def test_cuisine_matches_by_whole_words(wanted, cuisine, expected):
+    from app.services.restaurants import cuisine_matches
+    assert cuisine_matches(wanted, cuisine) is expected
+
+
+def test_cuisine_filter_matches_by_contained_word(client, make_user):
+    h = make_user()
+    get = lambda **p: client.get("/api/restaurants", headers=h, params=p).json()  # noqa: E731
+    assert {r["id"] for r in get(cuisine="Indo-Chinese")["restaurants"]} == {r["id"] for r in get(cuisine="chinese")["restaurants"]}
+    assert get(cuisine="Chinese noodles")["count"] == 4
+    assert get(cuisine="North Indian")["restaurants"] and all(r["cuisine"] == "North Indian" for r in get(cuisine="north indian")["restaurants"])
+
+
+def test_hint_is_empty_when_there_are_results(client, make_user):
+    body = client.get("/api/restaurants", headers=make_user()).json()
+    assert body["count"] == 20 and body["no_results_hint"] is None
+
+
+def test_hint_unknown_cuisine_lists_the_real_cuisines(client, make_user):
+    body = client.get("/api/restaurants", headers=make_user(**SOY_USER), params={"cuisine": "Thai"}).json()
+    hint = body["no_results_hint"]
+    assert body["count"] == 0 and hint["cause"] == "unknown_cuisine"
+    assert hint["available_cuisines"] == ["Chinese", "Desserts", "North Indian", "South Indian", "Street Food"]
+    assert hint["filters_applied"] == {"city": "Bengaluru", "cuisine": "Thai"}
+
+
+def test_hint_soy_allergy_blocks_every_chinese_dish(client, make_user):
+    """The case from manual testing: a soy-allergic user asks for Chinese food with a price limit."""
+    h = make_user(**SOY_USER)
+    body = client.get("/api/restaurants", headers=h, params={"cuisine": "Chinese", "max_price": 400}).json()
+    hint = body["no_results_hint"]
+    assert body["count"] == 0 and hint["cause"] == "safety_rules"
+    assert hint["blocked_by"] == ["allergen: soy"]
+    assert "soy" in hint["reason"] and "allergy list" in hint["reason"] and "not relaxed" in hint["reason"]
+    assert hint["filters_applied"] == {"city": "Bengaluru", "cuisine": "Chinese", "max_price": 400}
+    # The rules were only reported: no Chinese dish is safe, and the cart still refuses one.
+    menu = client.get("/api/restaurants/R019/menu", headers=h).json()
+    assert not any(d["safe_for_user"] for d in menu["dishes"])
+    assert code(add(client, h, menu["dishes"][0]["id"])) == "ALLERGEN_CONFLICT"
+    # Without the price filter the restaurants are listed, each with nothing safe on the menu.
+    listed = client.get("/api/restaurants", headers=h, params={"cuisine": "Chinese"}).json()
+    assert listed["count"] == 4 and all(r["safe_dish_count"] == 0 for r in listed["restaurants"]) and listed["no_results_hint"] is None
+
+
+def test_hint_diet_block_and_the_other_causes(client, make_user):
+    get = lambda h, **p: client.get("/api/restaurants", headers=h, params=p).json()["no_results_hint"]  # noqa: E731
+    jain = get(make_user(diet="jain", city="Bengaluru"), cuisine="Chinese", max_price=2000)
+    assert jain["cause"] == "safety_rules" and jain["blocked_by"] == ["diet: jain"] and "jain diet" in jain["reason"]
+    h = make_user()
+    assert get(h, max_price=1)["cause"] == "price"
+    assert get(h, min_rating=5)["cause"] == "restaurant_filters"
+    eta = get(h, max_eta=1)
+    assert eta["cause"] == "eta" and "1 minutes" in eta["reason"]

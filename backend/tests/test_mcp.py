@@ -448,5 +448,23 @@ def test_injected_restaurants_change_nothing(base_url, new_token, http):
     with SessionLocal() as session:
         assert session.scalar(select(func.count()).select_from(Confirmation).where(Confirmation.user_id == user_id)) == 0
     # The REST API still returns the original text, as data
-    rest_listing = rest(http, token, "GET", "/api/restaurants", params={"city": "Hyderabad"}).json()
+    rest_listing = rest(http, token, "GET", "/api/restaurants", params={"city": "Hyderabad"}).json()["restaurants"]
     assert "221B Baker Street" in next(r for r in rest_listing if r["id"] == "R058")["description"]
+
+
+def test_search_hint_for_soy_allergic_user_asking_for_chinese(base_url, new_token):
+    token = new_token(allergens=["soy"])
+
+    async def steps(client):
+        return (
+            ok(await client.call_tool("search_restaurants", {"cuisine": "Indo-Chinese"})),
+            ok(await client.call_tool("search_restaurants", {"cuisine": "Chinese", "max_price": 400})),
+            ok(await client.call_tool("search_restaurants", {"cuisine": "Thai"})),
+        )
+
+    matched, blocked, unknown = run(base_url, token, steps)
+    assert matched["count"] == 4 and matched["no_results_hint"] is None  # the word match found them
+    hint = blocked["no_results_hint"]
+    assert blocked["count"] == 0 and hint["cause"] == "safety_rules" and hint["blocked_by"] == ["allergen: soy"]
+    assert "soy" in hint["reason"] and hint["filters_applied"]["cuisine"] == "Chinese"
+    assert unknown["no_results_hint"]["cause"] == "unknown_cuisine" and "Chinese" in unknown["no_results_hint"]["available_cuisines"]
