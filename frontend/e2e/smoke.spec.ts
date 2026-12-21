@@ -34,3 +34,53 @@ test("sign up, chat, see the tool trace and the cart update", async ({ page }) =
     page.getByRole("navigation", { name: "Conversations" }).getByRole("button", { name: "Add a masala dosa please", exact: true }),
   ).toBeVisible();
 });
+
+test("chat follows new content at the bottom, and shows New messages when scrolled up", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.goto("/login");
+  await page.getByRole("tab", { name: "Sign up" }).click();
+  await page.getByLabel("Email").fill(`e2e-scroll-${Date.now()}@example.com`);
+  await page.getByLabel("Password").fill("e2e-password-123");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/\/chat/);
+
+  const box = page.getByLabel("Message to Genie");
+  await box.fill("Add a masala dosa please");
+  await box.press("Enter");
+  await expect(page.getByText("Added one Mysore Masala Dosa to your cart.")).toBeVisible();
+
+  // Grow the message area the way new messages do (the observer watches its size).
+  const grow = (px: number) =>
+    page.evaluate((height) => {
+      const scroller = document.querySelector("main div.overflow-y-auto") as HTMLElement;
+      const filler = document.createElement("div");
+      filler.style.height = `${height}px`;
+      scroller.firstElementChild!.appendChild(filler);
+    }, px);
+  const distance = () =>
+    page.evaluate(() => {
+      const s = document.querySelector("main div.overflow-y-auto") as HTMLElement;
+      return s.scrollHeight - s.scrollTop - s.clientHeight;
+    });
+  const newMessages = page.getByRole("button", { name: /New messages/ });
+
+  // At the bottom: new content is followed, no button.
+  await grow(1500);
+  await expect.poll(distance).toBeLessThanOrEqual(80);
+  await expect(newMessages).toHaveCount(0);
+
+  // Scrolled up on purpose (more than 80 px): the view stays, the button appears.
+  await page.evaluate(() => {
+    const s = document.querySelector("main div.overflow-y-auto") as HTMLElement;
+    s.scrollTop = s.scrollHeight - s.clientHeight - 600;
+  });
+  const before = await page.evaluate(() => (document.querySelector("main div.overflow-y-auto") as HTMLElement).scrollTop);
+  await grow(400);
+  await expect(newMessages).toBeVisible();
+  expect(await page.evaluate(() => (document.querySelector("main div.overflow-y-auto") as HTMLElement).scrollTop)).toBe(before);
+
+  // The button scrolls down and goes away.
+  await newMessages.click();
+  await expect.poll(distance).toBeLessThanOrEqual(80);
+  await expect(newMessages).toHaveCount(0);
+});
