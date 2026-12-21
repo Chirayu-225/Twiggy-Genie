@@ -6,12 +6,14 @@ from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "out"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8-sig", extra="ignore")
 
     database_url: str = ""
+    frontend_dist: Path = DEFAULT_FRONTEND_DIST  # FRONTEND_DIST: the built UI (next build output)
     public_url: str = "http://localhost:8000"  # PUBLIC_URL: the live link, without a trailing slash
     sim_stage_seconds: int = 20  # SIM_STAGE_SECONDS: seconds per order status stage
 

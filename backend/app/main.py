@@ -9,6 +9,7 @@ from starlette.routing import Route
 from app.errors import CommerceError
 from app.mcp_server import MCPEndpoint, build_mcp_app, mcp
 from app.routes import auth, cart, chat, eval, orders, profile, restaurants
+from app.static_ui import ui_fallback
 
 
 @asynccontextmanager
@@ -24,6 +25,8 @@ for module in (auth, profile, eval, restaurants, cart, orders, chat):
     app.include_router(module.router, prefix="/api")
 # MCP on the same origin. A Route (not a Mount) keeps the exact path /mcp, with no redirect to /mcp/.
 app.router.routes.append(Route("/mcp", endpoint=MCPEndpoint()))
+# The UI is served only when no route matched, so it can never shadow the API.
+app.router.default = ui_fallback
 
 
 @app.exception_handler(RequestValidationError)
