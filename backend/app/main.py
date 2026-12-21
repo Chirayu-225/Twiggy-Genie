@@ -1,13 +1,29 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
 
 from app.errors import CommerceError
+from app.mcp_server import MCPEndpoint, build_mcp_app, mcp
 from app.routes import auth, cart, eval, orders, profile, restaurants
 
-app = FastAPI(title="Twiggy Genie")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.mcp_app = build_mcp_app()
+    async with mcp.session_manager.run():
+        yield
+    app.state.mcp_app = None
+
+
+app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
 for module in (auth, profile, eval, restaurants, cart, orders):
     app.include_router(module.router, prefix="/api")
+# MCP on the same origin. A Route (not a Mount) keeps the exact path /mcp, with no redirect to /mcp/.
+app.router.routes.append(Route("/mcp", endpoint=MCPEndpoint()))
 
 
 @app.exception_handler(RequestValidationError)

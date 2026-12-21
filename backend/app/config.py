@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, env_file_encoding="utf-8-sig", extra="ignore")
 
     database_url: str = ""
+    public_url: str = "http://localhost:8000"  # PUBLIC_URL: the live link, without a trailing slash
     sim_stage_seconds: int = 20  # SIM_STAGE_SECONDS: seconds per order status stage
 
     @property
