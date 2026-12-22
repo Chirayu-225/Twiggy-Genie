@@ -116,6 +116,8 @@ function applyEvent(state: ChatState, event: ChatEvent): ChatState {
       return { ...state, conversationId: event.data.conversation_id };
     case "text_delta":
       return updateLastAssistant(state, (m) => ({ ...m, text: m.text + event.data.text }));
+    case "text_reset": // the server took back its last answer: `text` is what stays
+      return updateLastAssistant(state, (m) => ({ ...m, text: event.data.text }));
     case "tool_call": {
       const trace: ToolTrace = { id: event.data.id, name: event.data.name, arguments: event.data.arguments, status: "running" };
       return updateLastAssistant(state, (m) => ({ ...m, tools: [...m.tools, trace] }));

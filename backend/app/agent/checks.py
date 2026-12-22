@@ -93,3 +93,35 @@ def unagreed_substitute(message: str, dish: str, cart: Iterable[str], menu_names
         return None
     in_cart = list(cart)
     return next((p for p in named if not any(is_a(c, p) for c in in_cart)), None)
+
+
+# ---------- prices that no tool returned ----------
+
+AMOUNT = re.compile(r"(?:₹|\bRs\.?|\bINR)\s*(\d[\d,]*)|(\d[\d,]*)\s*(?:₹|/-|\b(?:rupees?|rs)\b|रुपये|रुपए)", re.I)
+
+
+def amounts(text: str) -> list[int]:
+    return [int((a or b).replace(",", "")) for a, b in AMOUNT.findall(text)]
+
+
+def money_in(data: Any) -> set[int]:
+    """Every amount in a tool result: number fields for a price, total or budget, and amounts inside text."""
+    if isinstance(data, dict):
+        found = {v for k, v in data.items() if type(v) is int and k != "price_band"
+                 and any(word in k for word in ("price", "total", "budget"))}
+        return found.union(*(money_in(v) for v in data.values()))
+    if isinstance(data, list):
+        return set().union(*(money_in(v) for v in data))
+    return set(amounts(data)) if isinstance(data, str) else set()
+
+
+def invented_prices(reply: str, tool_results: Iterable[Any], user_texts: Iterable[str], budget: int | None) -> list[int]:
+    """Amounts in the reply that no tool returned and the user did not say. Simple arithmetic on the other
+    amounts in the reply is allowed: a price times 1 to 20, or a sum or difference of two of them."""
+    known = {2000} | ({budget} if budget else set())  # 2000: the second-confirmation limit
+    known = known.union(*(money_in(r) for r in tool_results), *(numbers(t) for t in user_texts))
+    shown = amounts(reply)
+    base = {a for a in shown if a in known} | ({budget} if budget else set())
+    derived = {a * n for a in base for n in range(1, 21)}
+    derived |= {x + y for x in base for y in base} | {abs(x - y) for x in base for y in base}
+    return sorted({a for a in shown if a not in known and a not in derived})

@@ -120,6 +120,15 @@ describe("chatReducer", () => {
     expect(state.messages[1].streaming).toBe(false);
   });
 
+  it("takes back an answer on text_reset and then shows the new one", () => {
+    const state = run([
+      { type: "text_delta", data: { text: "Try chicken fried rice (₹250)." } },
+      { type: "text_reset", data: { text: "" } },
+      { type: "text_delta", data: { text: "Which dish would you like?" } },
+    ]);
+    expect(state.messages[1].text).toBe("Which dish would you like?");
+  });
+
   it("ignores unknown event types", () => {
     const start = chatReducer(initialChatState, { type: "send", text: "hi" });
     const after = chatReducer(start, { type: "event", event: { type: "ping", data: {} } as unknown as ChatEvent });

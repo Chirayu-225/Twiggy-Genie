@@ -51,7 +51,7 @@ export class SSEParser {
   }
 }
 
-const KNOWN_EVENTS = new Set(["start", "text_delta", "tool_call", "tool_result", "cart", "done", "error"]);
+const KNOWN_EVENTS = new Set(["start", "text_delta", "text_reset", "tool_call", "tool_result", "cart", "done", "error"]);
 
 /** A raw event as a typed chat event. Unknown event names and bad JSON give null (ignored). */
 export function toChatEvent(raw: RawEvent): ChatEvent | null {

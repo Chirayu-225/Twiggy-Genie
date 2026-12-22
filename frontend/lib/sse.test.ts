@@ -53,6 +53,7 @@ describe("toChatEvent", () => {
   it("ignores unknown events and bad JSON", () => {
     expect(toChatEvent({ event: "ping", data: "{}" })).toBeNull();
     expect(toChatEvent({ event: "message", data: "{}" })).toBeNull();
+    expect(toChatEvent({ event: "text_reset", data: '{"text": ""}' })).toEqual({ type: "text_reset", data: { text: "" } });
     expect(toChatEvent({ event: "text_delta", data: "{not json" })).toBeNull();
     expect(toChatEvent({ event: "text_delta", data: "42" })).toBeNull();
   });

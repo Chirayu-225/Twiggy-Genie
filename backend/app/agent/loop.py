@@ -11,6 +11,8 @@ Rules enforced here in code, not only in the prompt:
    search or menu call. The call runs without it, and the result tells the model.
 6. If the user's message names a dish, a different dish is not added in its place. The model must ask
    first; the user's next message can agree.
+7. An answer with a price that no tool returned is taken back (text_reset event) and the model gets one
+   more try. If that fails too, a fixed text replaces the answer.
 At most `max_steps` tool calls run per user message.
 """
 
@@ -22,7 +24,7 @@ from typing import Any
 import anyio
 
 from app.agent import store
-from app.agent.checks import drop_unstated_limits, unagreed_substitute
+from app.agent.checks import drop_unstated_limits, invented_prices, unagreed_substitute
 from app.agent.llm import CallRecord, Completion, LLMError, LLMRouter, ToolCall
 from app.agent.tools import MCPToolbox, ToolOutcome
 from app.config import settings
@@ -50,6 +52,15 @@ def history_message(row: ChatMessage) -> dict[str, Any]:
     if row.tool_calls:
         message["tool_calls"] = row.tool_calls
     return message
+
+
+INVENTED_PRICE_NOTE = (
+    "[Automatic check, not a message from the user] Your last answer was not shown. No tool returned these "
+    "amounts: {amounts}. Search and read a menu before you offer a dish or a price, or answer without them. "
+    "Reply in the user's language and do not mention this check."
+)
+INVENTED_PRICE_ANSWER = ("I could not confirm the prices for that, so I removed my answer. "
+                         "Tell me a dish or a cuisine and I will search the menus.")
 
 
 def refusal(code: str, message: str) -> ToolOutcome:
@@ -94,6 +105,7 @@ class Agent:
         self.budget = budget  # from the profile
         self.dish_names = dish_names or {}  # dish id -> name, for the substitute check
         self.user_texts: list[str] = []  # every user message of this conversation, set by run()
+        self.tool_data: list[Any] = []  # every tool result of this conversation, set by run()
 
     async def run(self, message: str, system_prompt: str, state: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         turn = int(state.get("turn", 0)) + 1
@@ -109,6 +121,7 @@ class Agent:
         messages = [{"role": "system", "content": system_prompt}, *map(history_message, history),
                     {"role": "user", "content": message}]
         self.user_texts = [m.content for m in history if m.role == "user"] + [message]
+        self.tool_data = [json.loads(m.content) for m in history if m.role == "tool"]
         await in_thread(store.add_message, self.conversation_id, turn, "user", message)
 
         usage = {"llm_calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0, "cost": 0.0,
@@ -129,6 +142,7 @@ class Agent:
         refused: set[str] = set()
         tool_errors: list[dict[str, Any]] = []
         answer = ""
+        price_retry_used = False
         try:
             tools = await self.toolbox.openai_tools()
             while True:
@@ -142,6 +156,18 @@ class Agent:
                     else:
                         completion = item
                 if completion.text and not streamed:  # text that came only in the final result
+                    yield event("text_delta", text=completion.text)
+                if not completion.tool_calls and (
+                    invented := invented_prices(completion.text, self.tool_data, self.user_texts, self.budget)
+                ):
+                    logger.warning("Answer taken back: no tool returned the amounts %s", invented)
+                    yield event("text_reset", text=answer)  # the text that stays on screen
+                    if not price_retry_used:
+                        price_retry_used = True
+                        note = INVENTED_PRICE_NOTE.format(amounts=", ".join(f"₹{a}" for a in invented))
+                        messages += [{"role": "assistant", "content": completion.text}, {"role": "user", "content": note}]
+                        continue  # neither message is saved, so the next turn does not see them
+                    completion.text = INVENTED_PRICE_ANSWER
                     yield event("text_delta", text=completion.text)
                 answer += completion.text
                 calls = [c.to_message() for c in completion.tool_calls]
@@ -225,6 +251,7 @@ class Agent:
         elif call.name in CART_RESULT_TOOLS and call.name != "view_cart":
             # The cart changed, so a dish refused as a substitute may now be a welcome extra.
             refused.difference_update({k for k in refused if k.startswith("add_to_cart")})
+        self.tool_data.append(outcome.data)
         self._update_state(call.name, args, outcome, turn, state)
         yield event("tool_result", id=call.id, name=call.name, summary=summarize(call.name, outcome),
                     is_error=outcome.is_error, code=outcome.code,

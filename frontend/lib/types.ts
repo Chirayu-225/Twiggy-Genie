@@ -63,6 +63,7 @@ export type Usage = { llm_calls: number; input_tokens: number; output_tokens: nu
 export type ChatEvent =
   | { type: "start"; data: { conversation_id: number } }
   | { type: "text_delta"; data: { text: string } }
+  | { type: "text_reset"; data: { text: string } }
   | { type: "tool_call"; data: { id: string; name: string; arguments: unknown } }
   | {
       type: "tool_result";

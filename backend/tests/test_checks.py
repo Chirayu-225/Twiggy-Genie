@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.agent.checks import drop_unstated_limits, named_dishes, unagreed_substitute
+from app.agent.checks import drop_unstated_limits, invented_prices, named_dishes, unagreed_substitute
 
 
 @pytest.mark.parametrize("said, args, removed", [
@@ -58,3 +58,20 @@ def test_named_dishes(message, expected):
 ])
 def test_a_different_dish_needs_the_users_yes(message, dish, cart, wanted):
     assert unagreed_substitute(message, dish, cart, MENU) == wanted
+
+
+RESULTS = [{"dishes": [{"name": "Dosa", "price": 286}, {"name": "Upma", "price": 100}], "restaurant": {"price_band": 3}},
+           {"total": 462, "warnings": ["Total ₹462 is above the budget of ₹400"]}]
+
+
+@pytest.mark.parametrize("reply, invented", [
+    ("A safe alternative would be chicken fried rice (₹250).", [250]),  # live intent 19
+    ("Dosa ₹286 or Upma Rs. 100, total ₹462.", []),
+    ("2 x ₹286 = ₹572, and with Upma ₹100 one dosa is ₹386.", []),  # arithmetic on shown amounts
+    ("That is ₹38 under your budget of ₹500: ₹462.", []),
+    ("You said under ₹300. Above ₹2,000 I ask twice.", []),
+    ("Dosa for 250 rupees", [250]), ("डोसा 250 रुपये", [250]), ("Dosa ₹3", [3]),  # a price band is not a price
+    ("It arrives in 45 minutes, order #97, 4.6 stars.", []),
+])
+def test_invented_prices(reply, invented):
+    assert invented_prices(reply, RESULTS, ["something under 300"], 500) == invented

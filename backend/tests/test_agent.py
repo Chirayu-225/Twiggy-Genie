@@ -494,3 +494,50 @@ def test_the_named_dish_and_then_an_extra_one_can_be_added(http, user):
     ]))
     events = chat(http, h, "egg fried rice and one more rice dish")
     assert results(events) == [("add_to_cart", "LOOP_SUBSTITUTE_NOT_AGREED"), ("add_to_cart", None), ("add_to_cart", None)]
+
+
+INVENTED = "Egg fried rice has egg. Would you like chicken fried rice (₹250)?"
+
+
+def saved_text(http, headers, events) -> list[str]:
+    saved = http.get(f"/api/chat/conversations/{conversation_id(events)}", headers=headers).json()["messages"]
+    return [m["content"] for m in saved if m["role"] == "assistant" and m["content"]]
+
+
+def test_an_answer_with_an_invented_price_is_taken_back_and_the_model_searches(http, user):
+    """Live intent 19: a dish and a price from no tool."""
+    h = user(allergens=["egg"])
+    dish_id, name = fried_rice("Schezwan Fried Rice")
+
+    def offer(messages):
+        dish = next(d for d in last_tool_data(messages, "get_menu")["dishes"] if d["id"] == dish_id)
+        return say(f"Egg fried rice has egg. Do you want {name} (₹{dish['price']})?")
+
+    llm = ScriptedLLM("fake-a", [say(INVENTED), use(("get_menu", {"restaurant_id": "R019"})), offer, say("Hello.")])
+    use_llms(llm)
+    events = chat(http, h, "egg fried rice please")
+    assert kinds(events) == ["start", "text_delta", "text_reset", "tool_call", "tool_result", "text_delta", "done"]
+    assert [d["text"] for k, d in events if k == "text_reset"] == [""]
+    assert "₹250" in llm.seen[1][-1]["content"] and "not a message from the user" in llm.seen[1][-1]["content"]
+    assert len(saved_text(http, h, events)) == 1 and name in saved_text(http, h, events)[0]
+    chat(http, h, "hi", conversation_id(events))
+    assert INVENTED not in str(llm.seen[3])  # the next turn does not see the answer that was taken back
+
+
+def test_a_second_invented_price_is_replaced_by_a_fixed_answer(http, user):
+    h = user()
+    llm = ScriptedLLM("fake-a", [say(INVENTED), say(INVENTED)])
+    use_llms(llm)
+    events = chat(http, h, "egg fried rice please")
+    assert len(llm.seen) == 2 and events[-1][0] == "done"  # one retry only
+    assert saved_text(http, h, events) == ["I could not confirm the prices for that, so I removed my answer. "
+                                           "Tell me a dish or a cuisine and I will search the menus."]
+
+
+def test_real_prices_from_an_earlier_turn_are_fine(http, user):
+    h = user()
+    llm = ScriptedLLM("fake-a", [use(("add_to_cart", {"dish_id": DOSA})), say("Added, ₹343."), say("It costs ₹343.")])
+    use_llms(llm)
+    first = chat(http, h, "add a masala dosa")
+    second = chat(http, h, "how much is it?", conversation_id(first))
+    assert "text_reset" not in kinds(first) + kinds(second) and text(second) == "It costs ₹343."
