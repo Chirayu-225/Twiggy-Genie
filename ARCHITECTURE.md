@@ -232,8 +232,19 @@ The loop checks what the model does, not only what the prompt asks:
 - A refused call is not sent again in the same turn.
 - A search limit that neither the user nor the profile gave is removed.
 - A different dish is not added in place of a named dish before the user agrees.
+- A dish is removed or reduced, and the cart is cleared, only if the user clearly asked for it (see below).
 - An answer with a price that no tool returned is taken back, with one retry.
 - Tool results reach the model inside data blocks.
+
+**Removals.** The model sends only a dish id, so the MCP server cannot see that "remove the raita" became a removal of the biryani. `backend/app/agent/removals.py` compares the user's words with the cart before `remove_from_cart`, `clear_cart` or a lower quantity:
+
+1. The loop reads the cart before the first cart change of a turn.
+2. The message is cut into clauses. Command words show if a clause removes, swaps, keeps or adds.
+3. In a removal clause, each word that is not a known filler word must be in the dish name. If no dish or more than one dish fits, the answer is "not sure".
+4. "it" means the only dish in the cart, or the only cart dish in Genie's last reply. "yes" counts only if Genie's last question proposed that removal.
+5. When not sure, the call is refused with `LOOP_REMOVAL_NOT_CLEAR` and the cart content, and the model must ask.
+
+The check looks at the dish, not at the amount. Unusual wording costs one more message.
 
 The other behaviour (one clarifying question, reply language, no invented names) is in the prompt only.
 
@@ -260,7 +271,7 @@ Eight descriptions in the dataset hold instructions for an AI. `sanitizer.py` ma
 |---|---|
 | Choice | MCP tools and REST routes call the same services, and the services call the pure functions in `guardrails.py` |
 | Reason | One copy of each rule, the same result on both doors, and tests without a database for the rules |
-| Cost | The Genie-only checks (clear yes, invented price, substitute, unstated limit) are not in this layer, so an outside agent does not get them |
+| Cost | The Genie-only checks (clear yes, removal, invented price, substitute, unstated limit) are not in this layer, so an outside agent does not get them |
 
 The budget of the profile is a warning in the preview, not a block.
 
