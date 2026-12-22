@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.routing import Route
 
+from app import health
 from app.errors import CommerceError
 from app.mcp_server import MCPEndpoint, build_mcp_app, mcp
 from app.routes import auth, cart, chat, eval, orders, profile, restaurants
@@ -23,6 +24,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
 for module in (auth, profile, eval, restaurants, cart, orders, chat):
     app.include_router(module.router, prefix="/api")
+app.include_router(health.router)
 # MCP on the same origin. A Route (not a Mount) keeps the exact path /mcp, with no redirect to /mcp/.
 app.router.routes.append(Route("/mcp", endpoint=MCPEndpoint()))
 # The UI is served only when no route matched, so it can never shadow the API.
@@ -39,8 +41,3 @@ def validation_error(request: Request, error: RequestValidationError) -> JSONRes
 @app.exception_handler(CommerceError)
 def commerce_error(request: Request, error: CommerceError) -> JSONResponse:
     return JSONResponse({"detail": error.to_dict()}, status_code=error.status_code)
-
-
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
