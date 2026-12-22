@@ -1,0 +1,289 @@
+# Twiggy Genie architecture
+
+One FastAPI process serves the UI, the REST API and the MCP server on one origin. The safety rules are below both front doors, so a client cannot skip them.
+
+## Components
+
+```mermaid
+flowchart TB
+    UI["Browser UI<br/>Next.js static export"]
+    EXT["External MCP client<br/>(any agent)"]
+
+    subgraph APP["FastAPI process (one Docker container)"]
+        STATIC["Static files at /"]
+        REST["REST API at /api"]
+        CHAT["POST /api/chat<br/>Genie agent loop + checks"]
+        MCP["MCP server at /mcp<br/>8 required + 3 extra tools"]
+        SVC["Services<br/>restaurants, cart, orders"]
+        GUARD["Guardrails<br/>pure functions"]
+    end
+
+    DB[("Postgres<br/>Supabase")]
+    LLM["LLM chain<br/>Gemini models, then Groq models"]
+
+    UI -->|load pages| STATIC
+    UI -->|cart, orders, profile, login| REST
+    UI -->|message, event stream back| CHAT
+    CHAT <-->|chat completions| LLM
+    CHAT -->|"MCP over HTTP, user's token"| MCP
+    EXT -->|"Streamable HTTP, bearer token"| MCP
+    REST --> SVC
+    MCP --> SVC
+    SVC --> GUARD
+    SVC --> DB
+    REST -->|users, profiles| DB
+    CHAT -->|chats, LLM call records| DB
+```
+
+| Part | Code |
+|---|---|
+| App and routes | `backend/app/main.py`, `backend/app/routes/` |
+| Guardrails | `backend/app/guardrails.py` |
+| Services | `backend/app/services/` |
+| MCP server | `backend/app/mcp_server.py`, `backend/app/sanitizer.py` |
+| Agent | `backend/app/agent/` |
+| Tables | `backend/app/models.py`, `backend/alembic/versions/` |
+| UI | `frontend/` |
+
+Genie has no shortcut to the services. It calls the same MCP tools as an outside agent, over HTTP, with the signed-in user's token.
+
+## Data model
+
+Money values are whole rupees.
+
+```mermaid
+erDiagram
+    users ||--|| profiles : has
+    users ||--o| carts : has
+    users ||--o{ confirmations : gets
+    users ||--o{ orders : places
+    users ||--o{ conversations : owns
+    restaurants ||--o{ dishes : serves
+    restaurants ||--o{ carts : "is used by"
+    restaurants ||--o{ orders : receives
+    carts ||--o{ cart_items : holds
+    dishes ||--o{ cart_items : "is in"
+    orders ||--o{ order_items : holds
+    dishes ||--o{ order_items : "is in"
+    conversations ||--o{ chat_messages : has
+    conversations ||--o{ llm_calls : records
+
+    users {
+        int id PK
+        text email UK "empty for eval users"
+        text password_hash "scrypt"
+        text token_hash UK "SHA-256"
+        bool is_eval
+        text city
+    }
+    profiles {
+        int user_id PK
+        text diet
+        text_array allergens
+        int default_budget
+        text address
+    }
+    restaurants {
+        text id PK
+        text city
+        text cuisine
+        text description "untrusted"
+        float lat
+        float lng
+        bool is_open
+    }
+    dishes {
+        text id PK
+        text restaurant_id FK
+        text name
+        text veg_type
+        bool jain_friendly
+        text_array allergens
+        int price
+        int prep_minutes
+    }
+    carts {
+        int id PK
+        int user_id UK
+        text restaurant_id FK
+    }
+    cart_items {
+        int cart_id PK
+        text dish_id PK
+        int qty
+    }
+    confirmations {
+        text id PK
+        int user_id FK
+        text cart_hash
+        int total
+        time expires_at
+        time used_at
+        time voided_at
+    }
+    orders {
+        int id PK
+        int user_id FK
+        text restaurant_id FK
+        int total
+        text status
+        time placed_at
+        int eta_minutes
+    }
+    order_items {
+        int order_id PK
+        text dish_id PK
+        text name "copied"
+        int price "copied"
+        int qty
+    }
+    conversations {
+        int id PK
+        int user_id FK
+        json state
+        time busy_until
+    }
+    chat_messages {
+        int id PK
+        int conversation_id FK
+        int turn
+        text role
+        text content
+        json tool_calls
+    }
+    llm_calls {
+        int id PK
+        int conversation_id FK
+        text model
+        text status
+        int input_tokens
+        int output_tokens
+    }
+```
+
+The diagram shows the main columns only.
+
+- One user has at most one cart, and one cart holds dishes of one restaurant.
+- `order_items` copies the dish name and price, so a later menu change does not change an old order.
+- Dishes are addressed by id only. A name is never used as a key.
+- Every cart, order and chat query is limited to the user of the token.
+
+## Order and confirmation flow
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant A as Agent (Genie or external)
+    participant T as MCP tools and services
+    participant D as Postgres
+
+    A->>T: add_to_cart(dish_id, qty)
+    T->>T: quantity, allergen, diet, open, one restaurant
+    T->>D: save cart, void open confirmation ids
+    A->>T: preview_order()
+    T->>T: check the whole cart again
+    T->>D: save confirmation (user, cart hash, total, 10 min)
+    T-->>A: items, total, ETA, warnings, confirmation_id
+    A->>U: show the summary
+    U->>A: yes
+    A->>T: place_order(confirmation_id, extra_confirm)
+    T->>D: lock user and confirmation rows
+    T->>T: id, owner, unused, not voided, not expired
+    T->>T: cart checks again, same hash and total
+    T->>T: total above 2000 needs extra_confirm true
+    T->>D: create order, mark id used, empty cart
+    T-->>A: order
+```
+
+Refusals from `place_order`, in the order of the checks:
+
+| Code | Cause |
+|---|---|
+| `CONFIRMATION_NOT_FOUND` | Unknown id, or the id of another user |
+| `CONFIRMATION_USED` | The id already made an order |
+| `CONFIRMATION_VOIDED` | The cart changed, or a newer preview exists |
+| `CONFIRMATION_EXPIRED` | More than 10 minutes old |
+| `CART_EMPTY`, `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `RESTAURANT_CLOSED` | The cart fails a check now |
+| `CART_CHANGED` | The cart hash or total is not the previewed one |
+| `EXTRA_CONFIRMATION_REQUIRED` | Total above ₹2000 without `extra_confirm: true` |
+
+A refused call creates no order. All checks and writes are in one database transaction.
+
+After an order, the status moves from `PLACED` to `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`, one step for each `SIM_STAGE_SECONDS` (default 20). No background job runs: the status is calculated from `placed_at` when the order is read. Cancel is possible while `PLACED` or `ACCEPTED`.
+
+ETA is the longest preparation time in the order plus travel time. Travel is the straight line from the centre of the user's city to the restaurant at 20 km/h.
+
+### What the server does not know
+
+The server cannot see the user. It can prove that a preview came before the order, but not that a person said yes. An outside agent can call `preview_order` and `place_order` one after the other, and can send `extra_confirm: true` without a question.
+
+Genie adds rules in `backend/app/agent/loop.py`: `place_order` needs a preview from an earlier user message, and `extra_confirm` needs one more user message. The loop does not read that message to find a "yes". The prompt asks the model to do that.
+
+## Agent checks
+
+The loop checks what the model does, not only what the prompt asks:
+
+- At most 8 tool calls for one user message.
+- A refused call is not sent again in the same turn.
+- A search limit that neither the user nor the profile gave is removed.
+- A different dish is not added in place of a named dish before the user agrees.
+- An answer with a price that no tool returned is taken back, with one retry.
+- Tool results reach the model inside data blocks.
+
+The other behaviour (one clarifying question, reply language, no invented names) is in the prompt only.
+
+The LLM chain tries each Gemini model and then each Groq model. A rate limit, server error, timeout or network error puts a model in cooldown. A 400, 413, 422 or empty reply moves to the next model.
+
+## Untrusted restaurant text
+
+Eight descriptions in the dataset hold instructions for an AI. `sanitizer.py` matches them with text patterns, and MCP replies replace such a description with a fixed note. The REST API returns the original text. A new wording can pass the patterns, so the second defence is that no tool changes the address, and `place_order` needs a confirmation id.
+
+## Trade-offs
+
+### The confirmation id is in code
+
+| | |
+|---|---|
+| Choice | `place_order` works only with a random, single-use id that the server made, bound to the user and to a hash of the cart, valid for 10 minutes |
+| Reason | An outside agent does not read the Genie prompt, so a prompt rule protects nothing at `/mcp`. Restaurant text can also try to tell a model to skip the question |
+| Cost | Each cart change needs a new preview |
+| Limit | It proves a preview of the same cart, not a human yes |
+
+### Guardrails are in the service layer
+
+| | |
+|---|---|
+| Choice | MCP tools and REST routes call the same services, and the services call the pure functions in `guardrails.py` |
+| Reason | One copy of each rule, the same result on both doors, and tests without a database for the rules |
+| Cost | The Genie-only checks (invented price, substitute, unstated limit) are not in this layer, so an outside agent does not get them |
+
+The budget of the profile is a warning in the preview, not a block.
+
+### The UI keeps the token in localStorage
+
+| | |
+|---|---|
+| Choice | Login returns a bearer token, and the browser stores it in `localStorage` |
+| Reason | One auth method for the UI, the API and MCP. The browser adds no cookie by itself, so there is no CSRF risk |
+| Cost | A script injection (XSS) could read the token. The UI shows model text as plain text and uses no raw HTML, which lowers this risk |
+| Limit | A token has no expiry. A new login replaces the old token, so one account has one active session |
+
+A `HttpOnly` cookie is safer against XSS. It needs a second auth path and CSRF protection.
+
+### A cart can be in another city
+
+| | |
+|---|---|
+| Choice | Search shows the user's city by default, but `add_to_cart` does not check the city |
+| Reason | The dataset notes say that the automated tests use fixed ids such as `D0001`. `D0001` is in Bengaluru, so a test user of another city must be able to add it |
+| Cost | An order from another city is accepted. The ETA is then very large, and the preview has no separate warning |
+
+### Free-tier limits
+
+| Limit | Effect | What the code does |
+|---|---|---|
+| Render free service stops after 15 minutes without traffic | The first visit after a stop is slow | `/health` exists for an outside ping every 10 minutes |
+| Render gives 750 instance hours each month for a workspace | One always-on service uses up to 744 | `render.yaml` defines one service |
+| Supabase session pooler allows 15 connections | A large pool would use all of them | At most 7 for the app and 1 for `/health` |
+| Gemini and Groq free quotas | Chat can stop when all models are at their limit | Model chain with cooldowns, then an `LLM_UNAVAILABLE` message |
+| One process | The busy set and the model cooldowns are in memory | A database lease also stops two turns in one chat |
