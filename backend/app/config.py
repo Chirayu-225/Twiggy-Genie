@@ -36,6 +36,18 @@ class Settings(BaseSettings):
     mcp_internal_url: str = "http://localhost:8000/mcp"
     agent_max_steps: int = 8
 
+    # Eval script (scripts/eval.py): free-tier limits per model, and notional prices in USD per 1M tokens.
+    # The free tier costs 0; the prices only answer "what would this cost on a paid plan".
+    eval_price_in: float = 0.30
+    eval_price_out: float = 2.50
+    eval_gemini_rpm: int = 5
+    eval_gemini_tpm: int = 250_000
+    eval_gemini_rpd: int = 20
+    eval_groq_rpm: int = 10
+    eval_groq_tpm: int = 8_000
+    eval_groq_rpd: int = 100
+    eval_groq_tpd: int = 200_000
+
     @staticmethod
     def model_list(value: str) -> list[str]:
         return [m.strip() for m in value.split(",") if m.strip()]

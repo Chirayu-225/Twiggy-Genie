@@ -58,11 +58,13 @@ class CallRecord:
 class LLMError(Exception):
     """kind: rate_limit, server, timeout, network, not_found, client, config or unavailable."""
 
-    def __init__(self, kind: str, message: str, status: int | None = None, retry_after: float | None = None):
+    def __init__(self, kind: str, message: str, status: int | None = None, retry_after: float | None = None,
+                 daily: bool = False):
         super().__init__(message)
         self.kind = kind
         self.status = status
         self.retry_after = retry_after
+        self.daily = daily  # a 429 for a per-day quota: waiting a minute does not help
 
 
 def _retry_after(headers: httpx.Headers, body: str) -> float | None:
@@ -76,10 +78,15 @@ def _retry_after(headers: httpx.Headers, body: str) -> float | None:
     return float(match.group(1)) if match else None
 
 
+# Groq: "requests per day (RPD)". Gemini: quotaId "GenerateRequestsPerDayPerProjectPerModel-FreeTier".
+DAILY_QUOTA = re.compile(r"per\s*day|\bRPD\b|\bTPD\b", re.IGNORECASE)
+
+
 def error_from_response(status: int, headers: httpx.Headers, body: str) -> LLMError:
     short = body[:300]
     if status == 429:
-        return LLMError("rate_limit", f"429 rate limited: {short}", status, _retry_after(headers, body))
+        return LLMError("rate_limit", f"429 rate limited: {short}", status, _retry_after(headers, body),
+                        daily=bool(DAILY_QUOTA.search(body)))
     if status >= 500:
         return LLMError("server", f"{status} server error: {short}", status, _retry_after(headers, body))
     if status == 404:
