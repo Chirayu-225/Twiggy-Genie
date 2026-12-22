@@ -231,6 +231,10 @@ A reset sets the password, city and profile back to these values, empties the ca
 These results come from more than one code version: `6fe0a71` (8 intents), `5b02108` (25 intents). They are not one run of one version.
 <!-- eval:end -->
 
+**Two pass numbers.** The overall pass rate counts every pass, also a chat that stopped at a question. A proven result is only an order that met the limits, or a clean refusal.
+
+**More than one code version.** The runs on 22 Dec 2026 used two code versions. Version `6fe0a71` played intents 1 to 13, and 5 of them failed. After the bug fixes (thought signatures, model fallback, empty replies), version `5b02108` played those 5 again and then intents 14 to 33. The table uses the latest run of each intent. The prompt rules up to `6e7ae0a` (ask one question first, reply in the user's language) came after these runs, so no result from these two versions tests them.
+
 Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).
 
 Commands, from `backend` with the venv active and the keys in `.env`:
