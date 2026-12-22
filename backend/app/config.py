@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -14,7 +14,9 @@ class Settings(BaseSettings):
 
     database_url: str = ""
     frontend_dist: Path = DEFAULT_FRONTEND_DIST  # FRONTEND_DIST: the built UI (next build output)
-    public_url: str = "http://localhost:8000"  # PUBLIC_URL: the live link, without a trailing slash
+    port: int = 8000  # PORT: Render sets it (10000)
+    public_url: str = ""  # PUBLIC_URL: the live link. Empty: see fill_urls
+    render_external_url: str = ""  # RENDER_EXTERNAL_URL: Render sets it to the service's own https address
     sim_stage_seconds: int = 20  # SIM_STAGE_SECONDS: seconds per order status stage
 
     # LLM providers (OpenAI-compatible chat completions). SecretStr keeps keys out of logs and reprs.
@@ -33,7 +35,7 @@ class Settings(BaseSettings):
     llm_price_output_per_million: float = 0
 
     # Genie agent
-    mcp_internal_url: str = "http://localhost:8000/mcp"
+    mcp_internal_url: str = ""  # MCP_INTERNAL_URL. Empty: http://localhost:$PORT/mcp
     agent_max_steps: int = 8
 
     # Eval script (scripts/eval.py): free-tier limits per model, and notional prices in USD per 1M tokens.
@@ -47,6 +49,14 @@ class Settings(BaseSettings):
     eval_groq_tpm: int = 8_000
     eval_groq_rpd: int = 100
     eval_groq_tpd: int = 200_000
+
+    @model_validator(mode="after")
+    def fill_urls(self) -> "Settings":
+        """The app and its MCP server share one process and one port, so both addresses follow from PORT."""
+        local = f"http://localhost:{self.port}"
+        self.public_url = (self.public_url or self.render_external_url or local).rstrip("/")
+        self.mcp_internal_url = self.mcp_internal_url or f"{local}/mcp"
+        return self
 
     @staticmethod
     def model_list(value: str) -> list[str]:
