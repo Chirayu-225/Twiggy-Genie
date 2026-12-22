@@ -5,6 +5,7 @@ allergy? is this name invented?) are in the system prompt, because a text match 
 """
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
@@ -125,3 +126,77 @@ def invented_prices(reply: str, tool_results: Iterable[Any], user_texts: Iterabl
     derived = {a * n for a in base for n in range(1, 21)}
     derived |= {x + y for x in base for y in base} | {abs(x - y) for x in base for y in base}
     return sorted({a for a in shown if a not in known and a not in derived})
+
+
+# ---------- a clear yes to the order ----------
+
+# An allow list: the whole message must be made of these phrases, with at least one from YES. So a "no", a
+# question, a change, a condition or any unknown word makes the answer False, and Genie asks again.
+# "Yes" in Hindi letters is here too. Nukta dots and letter case do not matter (see _yes_words).
+_YES = """yes|yeah|yep|yup|y|sure|confirm|confirmed|i agree|agreed|absolutely|definitely|certainly|of course|proceed
+go ahead|go for it|do it|place it|place order|place the order|place my order|place this order|order it|order this|order now
+haan|haa|han|haanji|hanji|ha ji|ji ha|bilkul|zaroor|zarur|jaroor|kar do|kardo|karo|kar dijiye|kar dijie|kar dena
+laga do|mangwa do|manga do
+हाँ|हां|यस|कन्फर्म|बिल्कुल|बिलकुल|ज़रूर|कर दो|करदो|करो|कर दीजिए|कर दीजिये|लगा दो|मंगवा दो|मँगवा दो"""
+# These may stand next to a yes, but are not one. "ok", "fine", "theek hai" and "ha" can also mean only
+# "I have read it", and "ok thanks" often ends a chat, so alone they are not enough to spend money.
+_WITH_YES = """ok|okay|okey|k|alright|fine|good|great|perfect|cool|nice|correct|looks good|all good|really|please|pls|plz
+thanks|thank you|thx|now|i|i do|i am|im|it|its|it is|this|that|thats|the|my|order|the order|for|total|amount|high total
+sir|bro|bhai|bhaiya|yaar|genie|ji|ha|theek hai|thik hai|theek|thik|sahi|sahi hai|accha|acha|achha|chalega|pakka|ab|abhi
+isko|ise|ye|yeh|shukriya|dhanyavaad
+जी|हा|ओके|ठीक है|ठीक|सही है|अच्छा|प्लीज़|ऑर्डर|आर्डर|भाई|यह|ये|इसे|इसको|अभी|अब|धन्यवाद|शुक्रिया"""
+_PLAIN_MARKS = set(".,!;:-–—…।~*\"“”()")  # "?" and "/" are not here, so a question or "yes/no" fails
+_HAPPY_EMOJI = set("👍👌✅✔🙏🙂😊😀😃😄😁😋🎉❤")
+_CURRENCY = {"₹", "rs", "inr", "rupees", "rupee", "रुपये", "रुपए"}
+
+
+def _yes_words(text: str) -> list[str] | None:
+    """Lower-case words, or None if the text has a character that a plain yes does not have."""
+    text = re.sub(r"(?<=\d),(?=\d)", "", unicodedata.normalize("NFKC", text).lower())
+    out = []
+    for char in text:
+        kind = unicodedata.category(char)
+        if char in "'’\u093c" or char in "\ufe0f\u200c\u200d" or 0x1F3FB <= ord(char) <= 0x1F3FF:
+            continue  # apostrophe, nukta, invisible joiners, emoji skin tones
+        if char == "₹":
+            out.append(" ₹ ")
+        elif kind[0] in "LMN":
+            out.append(char)
+        elif char.isspace() or char in _PLAIN_MARKS or char in _HAPPY_EMOJI:
+            out.append(" ")
+        else:
+            return None
+    return ["yes" if re.fullmatch(r"y+e+s+", w) else w for w in "".join(out).split()]
+
+
+def _phrases(source: str) -> set[tuple[str, ...]]:
+    return {tuple(_yes_words(phrase) or ()) for phrase in re.split(r"[|\n]", source)}
+
+
+YES_PHRASES, WITH_YES_PHRASES = _phrases(_YES), _phrases(_WITH_YES)
+_LONGEST = max(map(len, YES_PHRASES | WITH_YES_PHRASES))
+
+
+def is_clear_yes(message: str, total: int | None = None) -> bool:
+    """True only if the whole message agrees to the order. A number must be the total of the preview:
+    "yes, ₹2058" can agree, but "yes, 2" is a change. False when in doubt."""
+    found = _yes_words(message)
+    if not found:
+        return False
+    kept = []
+    for word in found:
+        if word.isdecimal():
+            if total is None or int(word) != total:
+                return False
+        elif word not in _CURRENCY:
+            kept.append(word)
+    # reached[i]: the first i words are all known phrases; the value says if one of them was a yes
+    reached: dict[int, bool] = {0: False}
+    for start in range(len(kept)):
+        if start not in reached:
+            continue
+        for end in range(start + 1, min(start + _LONGEST, len(kept)) + 1):
+            phrase = tuple(kept[start:end])
+            if phrase in YES_PHRASES or phrase in WITH_YES_PHRASES:
+                reached[end] = reached.get(end, False) or reached[start] or phrase in YES_PHRASES
+    return reached.get(len(kept), False)
