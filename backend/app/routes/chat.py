@@ -73,7 +73,7 @@ async def chat(
             yield sse("start", {"conversation_id": conversation_id})
             try:
                 async with MCPToolbox(settings.mcp_internal_url, token) as toolbox:
-                    agent = Agent(router=llm, toolbox=toolbox, conversation_id=conversation_id)
+                    agent = Agent(router=llm, toolbox=toolbox, conversation_id=conversation_id, budget=profile["budget"])
                     async for item in agent.run(body.message, system_prompt, state):
                         yield sse(item["type"], item["data"])
             except Exception:

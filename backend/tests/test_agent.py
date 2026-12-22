@@ -441,3 +441,26 @@ def test_live_llm_searches_for_veg_biryani(http, user):
     events = chat(http, h, "veg biryani under 300")
     names = [d["name"] for k, d in events if k == "tool_call"]
     assert "search_restaurants" in names, (names, text(events))
+
+
+# ---------- checks on what the model does (the replies follow real eval transcripts) ----------
+
+def test_an_invented_price_limit_is_removed_and_the_model_is_told(http, user):
+    """Live intent 30: max_price 250 emptied the menus, and the model said that nothing is safe."""
+    h = user(diet="jain", allergens=["gluten"], city="Chennai")
+    menu = {"restaurant_id": "R018", "jain_only": True, "exclude_allergens": ["gluten"], "max_price": 250}
+    llm = ScriptedLLM("fake-a", [use(("get_menu", menu)), say("Here are safe dishes.")])
+    use_llms(llm)
+    events = chat(http, h, "jain food, gluten free")
+    assert "max_price" not in [d for k, d in events if k == "tool_call"][0]["arguments"]  # the trace shows the real call
+    seen = last_tool_data(llm.seen[1], "get_menu")
+    assert len(seen["dishes"]) == 11 and seen["limits_removed"] == {"max_price": 250}
+
+
+def test_a_price_limit_from_the_user_is_kept(http, user):
+    h = user()
+    llm = ScriptedLLM("fake-a", [use(("get_menu", {"restaurant_id": "R001", "max_price": 250})), say("Ok.")])
+    use_llms(llm)
+    chat(http, h, "R001 dishes under 250")
+    seen = last_tool_data(llm.seen[1], "get_menu")
+    assert all(d["price"] <= 250 for d in seen["dishes"]) and "limits_removed" not in seen

@@ -1,0 +1,29 @@
+"""The code checks on the model's actions, as pure functions. The replies come from real eval transcripts."""
+
+import pytest
+
+from app.agent.checks import drop_unstated_limits
+
+
+@pytest.mark.parametrize("said, args, removed", [
+    # live intents 30 and 22
+    ("jain food, gluten free", {"max_price": 250, "jain_only": True, "restaurant_id": "R018"}, {"max_price": 250}),
+    ("chicken biryani for two", {"cuisine": "Indian", "max_price": 250, "min_rating": 3}, {"max_price": 250, "min_rating": 3}),
+    ("a dessert under 150", {"max_price": 150, "max_eta": 30, "min_rating": 3}, {"max_eta": 30, "min_rating": 3}),
+    ("spicy under 300 in 30 minutes", {"max_price": 300, "max_eta": 30, "max_spice": 3}, {}),
+    ("jain food", {"max_price": 500}, {}),  # the profile budget
+    ("under ₹1,200 please", {"max_price": 1200}, {}),
+    ("under 300", {"max_price": 250}, {"max_price": 250}),  # near is not the same
+    ("cheap and well rated, quick", {"max_price_band": 2, "min_rating": 4, "max_eta": 25}, {}),
+    ("something cheap", {"max_price": 100}, {"max_price": 100}),  # no number was given
+    ("food", {"min_rating": 0, "max_price_band": 4, "max_spice": 5}, {}),  # these filter nothing
+    ("food", {"max_price": "250", "min_rating": None, "open_only": True, "veg": True}, {}),  # not ours to judge
+])
+def test_limits_that_nobody_gave_are_removed(said, args, removed):
+    kept, gone = drop_unstated_limits("search_restaurants", args, [said], 500)
+    assert gone == removed and kept == {k: v for k, v in args.items() if k not in removed}
+
+
+def test_a_limit_from_an_earlier_message_still_counts_and_other_tools_are_left_alone():
+    assert drop_unstated_limits("get_menu", {"max_price": 200}, ["keep it under 200", "dosa"], 500)[1] == {}
+    assert drop_unstated_limits("add_to_cart", {"dish_id": "D1", "max_price": 1}, ["x"], 500)[1] == {}

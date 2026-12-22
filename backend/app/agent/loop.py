@@ -7,6 +7,8 @@ Rules enforced here in code, not only in the prompt:
 3. A call that was refused is not sent again in the same turn; refusals reach the user.
 4. A total above 2000 needs a second confirmation: extra_confirm=true is allowed only in a user
    turn that comes after the turn where the loop or server asked for it.
+5. A price, time, rating or spice limit that neither the user nor the profile gave is removed from a
+   search or menu call. The call runs without it, and the result tells the model.
 At most `max_steps` tool calls run per user message.
 """
 
@@ -18,6 +20,7 @@ from typing import Any
 import anyio
 
 from app.agent import store
+from app.agent.checks import drop_unstated_limits
 from app.agent.llm import CallRecord, Completion, LLMError, LLMRouter, ToolCall
 from app.agent.tools import MCPToolbox, ToolOutcome
 from app.config import settings
@@ -80,11 +83,14 @@ async def in_thread(fn, *args, **kwargs):
 
 
 class Agent:
-    def __init__(self, *, router: LLMRouter, toolbox: MCPToolbox, conversation_id: int, max_steps: int | None = None):
+    def __init__(self, *, router: LLMRouter, toolbox: MCPToolbox, conversation_id: int, max_steps: int | None = None,
+                 budget: int | None = None):
         self.router = router
         self.toolbox = toolbox
         self.conversation_id = conversation_id
         self.max_steps = settings.agent_max_steps if max_steps is None else max_steps
+        self.budget = budget  # from the profile
+        self.user_texts: list[str] = []  # every user message of this conversation, set by run()
 
     async def run(self, message: str, system_prompt: str, state: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         turn = int(state.get("turn", 0)) + 1
@@ -99,6 +105,7 @@ class Agent:
         history = await in_thread(store.load_history, self.conversation_id)
         messages = [{"role": "system", "content": system_prompt}, *map(history_message, history),
                     {"role": "user", "content": message}]
+        self.user_texts = [m.content for m in history if m.role == "user"] + [message]
         await in_thread(store.add_message, self.conversation_id, turn, "user", message)
 
         usage = {"llm_calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0, "cost": 0.0,
@@ -180,6 +187,9 @@ class Agent:
             args = json.loads(call.arguments or "{}")
         except ValueError:
             args = None
+        removed: dict[str, Any] = {}
+        if isinstance(args, dict):
+            args, removed = drop_unstated_limits(call.name, args, self.user_texts, self.budget)
         yield event("tool_call", id=call.id, name=call.name, arguments=args if isinstance(args, dict) else call.arguments)
 
         key = call.name + json.dumps(args, sort_keys=True)
@@ -197,6 +207,12 @@ class Agent:
                 logger.exception("MCP tool call failed: %s", call.name)
                 outcome = refusal("TOOL_ERROR", "The tool could not be reached.")
 
+        if removed and not outcome.is_error:
+            outcome.data = outcome.data | {
+                "limits_removed": removed,
+                "limits_note": "Neither the user nor the profile gave these limits, so this result does not use them. "
+                               "If the user did give one in words, choose within it yourself.",
+            }
         if outcome.is_error:
             refused.add(key)
             if not str(outcome.code).startswith("LOOP_"):
