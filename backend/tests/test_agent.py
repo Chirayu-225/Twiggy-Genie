@@ -241,6 +241,58 @@ def test_extra_confirm_in_the_first_yes_is_refused(http, user):
     assert results(chat(http, h, "yes, really", cid)) == [("place_order", None)]
 
 
+@pytest.mark.parametrize("reply", ["no", "is it spicy?", "make it two", "yes but remove the raita", "ok thanks", "haan par ek aur"])
+def test_place_order_needs_a_clear_yes_then_a_later_yes_works(http, user, reply):
+    """The model tries to order after a reply that does not agree. The loop refuses; the preview stays valid."""
+    h = user()
+    llm = ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA})), use(("preview_order", {})), say("Total ₹343. Reply yes to order."),
+        place(), say("Shall I place it? Reply yes."),
+        place(), say("Ordered."),
+    ])
+    use_llms(llm)
+    cid = conversation_id(chat(http, h, "Order a masala dosa"))
+    assert results(chat(http, h, reply, cid)) == [("place_order", "LOOP_NO_CLEAR_YES")]
+    assert "ask the user to reply 'yes'" in last_tool_data(llm.seen[4], "place_order")["message"]
+    assert orders(http, h) == [] and http.get("/api/cart", headers=h).json()["total"] == 343
+    assert results(chat(http, h, "yes, place the order", cid)) == [("place_order", None)]
+    assert len(orders(http, h)) == 1
+
+
+@pytest.mark.parametrize("reply", ["no", "why so much?", "yes but make it five", "yes, ₹1000", "ok"])
+def test_the_second_confirmation_needs_a_clear_yes_too(http, user, reply):
+    h = user(budget=5000)
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA, "qty": 6})), use(("preview_order", {})), say("₹2058. Yes?"),
+        place(), say("This is above ₹2000. Please confirm ₹2058 again."),
+        place(extra=True), say("Please reply yes to confirm ₹2058."),
+        place(extra=True), say("Ordered."),
+    ]))
+    cid = conversation_id(chat(http, h, "Six masala dosas"))
+    assert results(chat(http, h, "yes", cid)) == [("place_order", "EXTRA_CONFIRMATION_REQUIRED")]
+    assert results(chat(http, h, reply, cid)) == [("place_order", "LOOP_NO_CLEAR_YES")]
+    with SessionLocal() as session:
+        assert session.get(Conversation, cid).state.get("extra_allowed") is None  # the question is still open
+    assert orders(http, h) == []
+    assert results(chat(http, h, "yes, I confirm the high total", cid)) == [("place_order", None)]
+    assert orders(http, h)[0]["total"] == 2058
+
+
+def test_an_unclear_first_reply_does_not_count_as_the_first_of_two_confirmations(http, user):
+    h = user(budget=5000)
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA, "qty": 6})), use(("preview_order", {})), say("₹2058. Yes?"),
+        place(extra=True), say("Reply yes to order."),
+        place(extra=True), say("Above ₹2000. Confirm again."),
+        place(extra=True), say("Ordered."),
+    ]))
+    cid = conversation_id(chat(http, h, "Six masala dosas"))
+    assert results(chat(http, h, "hmm", cid)) == [("place_order", "LOOP_NO_CLEAR_YES")]
+    assert results(chat(http, h, "yes", cid)) == [("place_order", "LOOP_SECOND_CONFIRMATION_REQUIRED")]
+    assert orders(http, h) == []
+    assert results(chat(http, h, "haan ji", cid)) == [("place_order", None)]
+
+
 def test_guardrail_error_reaches_the_user_and_is_not_retried(http, user):
     h = user(allergens=["soy"])
     use_llms(ScriptedLLM("fake-a", [

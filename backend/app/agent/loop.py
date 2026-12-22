@@ -2,11 +2,12 @@
 
 Rules enforced here in code, not only in the prompt:
 1. place_order runs only with a confirmation_id from a preview_order result in an EARLIER user
-   turn. A preview and a place_order in the same turn is refused by the loop.
+   turn, and only if the latest user message is a clear yes (is_clear_yes). A no, a question, a change
+   or a mixed reply such as "yes but remove the raita" is refused, and the model asks again.
 2. Every tool result goes back to the model inside a <tool_result> data block.
 3. A call that was refused is not sent again in the same turn; refusals reach the user.
 4. A total above 2000 needs a second confirmation: extra_confirm=true is allowed only in a user
-   turn that comes after the turn where the loop or server asked for it.
+   turn that comes after the turn where the loop or server asked for it, and that is a clear yes too.
 5. A price, time, rating or spice limit that neither the user nor the profile gave is removed from a
    search or menu call. The call runs without it, and the result tells the model.
 6. If the user's message names a dish, a different dish is not added in its place. The model must ask
@@ -24,7 +25,7 @@ from typing import Any
 import anyio
 
 from app.agent import store
-from app.agent.checks import drop_unstated_limits, invented_prices, unagreed_substitute
+from app.agent.checks import drop_unstated_limits, invented_prices, is_clear_yes, unagreed_substitute
 from app.agent.llm import CallRecord, Completion, LLMError, LLMRouter, ToolCall
 from app.agent.tools import MCPToolbox, ToolOutcome
 from app.config import settings
@@ -112,8 +113,8 @@ class Agent:
         state["turn"] = turn
         state.setdefault("previews", {})
         pending = state.get("extra_pending")
-        if pending and pending["turn"] < turn:
-            # A new user message after the second-confirmation question: that question is now answered.
+        if pending and pending["turn"] < turn and is_clear_yes(message, pending.get("total")):
+            # A clear yes after the second-confirmation question. Any other reply leaves the question open.
             state["extra_allowed"] = pending["cid"]
             state["extra_pending"] = None
 
@@ -275,8 +276,14 @@ class Agent:
             return refusal("LOOP_CONFIRM_IN_NEW_TURN",
                            "Show the preview summary to the user and ask for an explicit yes. "
                            "place_order can run only after the user replies in a new message.")
+        if not is_clear_yes(self.user_texts[-1], preview["total"]):
+            return refusal("LOOP_NO_CLEAR_YES",
+                           "Not placed. The user's latest message is not a clear yes to this order. If it asks "
+                           "something, answer it. If it changes something, change the cart and call preview_order "
+                           "again. If the user said no, do not order. Otherwise ask the user to reply 'yes' to "
+                           "place the order.")
         if preview["extra"] and args.get("extra_confirm") is True and state.get("extra_allowed") != cid:
-            state["extra_pending"] = {"cid": cid, "turn": turn}
+            state["extra_pending"] = {"cid": cid, "turn": turn, "total": preview["total"]}
             return refusal("LOOP_SECOND_CONFIRMATION_REQUIRED",
                            f"The total ₹{preview['total']} is above ₹2000. Ask the user to confirm this amount "
                            "a second time and wait for the reply before extra_confirm true.")
@@ -309,7 +316,7 @@ class Agent:
             state["extra_pending"] = None
             state["extra_allowed"] = None
         elif name == "place_order" and outcome.code == "EXTRA_CONFIRMATION_REQUIRED":
-            state["extra_pending"] = {"cid": args.get("confirmation_id"), "turn": turn}
+            state["extra_pending"] = {"cid": args.get("confirmation_id"), "turn": turn, "total": data.get("total")}
 
     async def _add_tool_message(self, messages: list[dict[str, Any]], call: ToolCall, outcome: ToolOutcome,
                                 turn: int) -> None:
