@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import anyio
 from sqlalchemy import or_, select
 
-from app.agent.llm import CallRecord, Completion, LLMError
+from app.agent.llm import MODEL_SPECIFIC_STATUS, CallRecord, Completion, LLMError
 from app.config import settings
 from app.db import SessionLocal
 from app.models import LLMCall
@@ -202,8 +202,9 @@ class EvalRouter:
         self.last_error = LLMError(kind, message)
         return self.last_error
 
-    async def _pick(self, chars: int, too_large: set[str]) -> Any:
-        """The first model that may take the request now. Sleeps through per-minute limits."""
+    async def _pick(self, chars: int, too_large: set[str], refused: set[str]) -> Any:
+        """The first model that may take the request now. Sleeps through per-minute limits.
+        `refused`: models that already failed on this request (HTTP 400)."""
         while True:
             now = self.limiter.clock()
             waits: list[tuple[datetime, str]] = []
@@ -211,7 +212,7 @@ class EvalRouter:
             oversize = False
             for provider in self.providers:
                 label = self.label(provider)
-                if label in self._removed:
+                if label in self._removed or label in refused:
                     continue
                 tokens = int(chars * self._ratio.get(label, TOKENS_PER_CHAR)) + OUTPUT_RESERVE
                 verdict = Verdict("too_large") if label in too_large else await anyio.to_thread.run_sync(
@@ -231,6 +232,8 @@ class EvalRouter:
                 self.waited_seconds += seconds
                 await self.sleep(seconds)
                 continue
+            if refused:
+                raise self.last_error  # as in the app: every model that was free has failed, so the turn fails
             if resumes:
                 if oversize:
                     raise self._halt("oversize", "Too large for the models that still have daily quota.", min(resumes))
@@ -244,10 +247,11 @@ class EvalRouter:
     ) -> AsyncIterator[str | Completion]:
         chars = len(json.dumps(messages, ensure_ascii=False)) + len(json.dumps(tools, ensure_ascii=False))
         too_large: set[str] = set()
+        refused: set[str] = set()
         for _ in range(MAX_ERRORS):
             if self.max_calls is not None and self.calls_made >= self.max_calls:
                 raise self._halt("max_calls", f"Reached --max-calls {self.max_calls}.")
-            provider = await self._pick(chars, too_large)
+            provider = await self._pick(chars, too_large, refused)
             label = self.label(provider)
             self.calls_made += 1
             started = self.limiter.clock()
@@ -284,7 +288,9 @@ class EvalRouter:
                 elif error.status in (401, 403) or "api key" in str(error).lower():  # Gemini sends 400 for a bad key
                     raise self._halt("auth", f"{label} refused the API key (HTTP {error.status}).") from error
                 elif error.kind == "client":
-                    raise  # the model or the request is at fault: the runner saves it as a failure
+                    if error.status not in MODEL_SPECIFIC_STATUS:
+                        raise
+                    refused.add(label)  # the same rule as the app's router: the next model, no cooldown
                 elif error.daily:
                     self.limiter.mark_exhausted(provider.name, provider.model, error.retry_after)
                 else:

@@ -191,8 +191,36 @@ def test_404_removes_the_model_for_the_process(caplog):
     assert sum("gemini:gone" in r.message for r in caplog.records) == 1
 
 
-def test_other_4xx_stops_without_fallback():
-    chain = Chain([("gemini", "g1", [httpx.Response(400, text="bad schema")]), ("groq", "q1", [answer()])])
+@pytest.mark.parametrize("status", [400, 413, 422])
+def test_a_model_specific_4xx_moves_on_without_a_cooldown(status):
+    chain = Chain([("gemini", "g1", [httpx.Response(status, text="bad"), answer()]), ("groq", "q1", [answer()])])
+    assert chain.ask().model == "q1" and chain.log == ["g1", "q1"]
+    assert chain.records == [("g1", "error", "client"), ("q1", "ok", None)]
+    assert chain.ask().model == "g1" and chain.slept == []  # free again at once
+
+
+def test_no_switch_on_a_400_after_text_started():
+    class Half:
+        name, model = "gemini", "g1"
+
+        async def stream(self, messages, tools):
+            yield "Hal"
+            raise LLMError("client", "400", 400)
+
+    log = []
+
+    async def main():
+        async def record(r):
+            pass
+        return [i async for i in LLMRouter([Half(), http_model("groq", "q1", [answer()], log)]).stream([], [], record)]
+
+    with pytest.raises(LLMError):
+        anyio.run(main)
+    assert log == []
+
+
+def test_a_refused_key_stops_without_fallback():
+    chain = Chain([("gemini", "g1", [httpx.Response(401, text="bad key")]), ("groq", "q1", [answer()])])
     with pytest.raises(LLMError) as error:
         chain.ask()
     assert error.value.kind == "client" and chain.log == ["g1"]

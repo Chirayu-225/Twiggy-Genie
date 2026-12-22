@@ -242,6 +242,8 @@ def _merged(old: Any, new: Any) -> Any:
 
 Sleep = Callable[[float], Awaitable[None]]
 COOLDOWN_KINDS = {"rate_limit", "server", "timeout", "network"}
+# The model refused this request (400 bad request, 413 too large, 422 not valid). Another model may accept it.
+MODEL_SPECIFIC_STATUS = {400, 413, 422}
 
 
 @dataclass
@@ -262,7 +264,8 @@ class LLMRouter:
       default_cooldown, at most max_cooldown) and the next model is tried at once. Only the last
       available model may wait once for a retry-after of up to last_model_max_wait seconds.
     - 404: the model is out for the rest of the process (one warning in the log).
-    - Another 4xx: stop, no fallback (the request itself is wrong).
+    - 400, 413 or 422: the next model is tried at once, with no cooldown (see MODEL_SPECIFIC_STATUS).
+    - Another 4xx (such as a bad key): stop, no fallback.
     - A model with no key or name is skipped.
     - After text has started to stream, no switch: the error goes up.
     """
@@ -322,8 +325,8 @@ class LLMRouter:
                     if error.kind != "config":
                         latency = int((time.monotonic() - started) * 1000)
                         await record(CallRecord(provider.name, provider.model, "error", latency, error_kind=error.kind))
-                    if sent_text or error.kind == "client":
-                        raise  # part of the answer is already on screen, or the request itself is wrong
+                    if sent_text or (error.kind == "client" and error.status not in MODEL_SPECIFIC_STATUS):
+                        raise  # part of the answer is already on screen, or no other model can help
                     if error.kind == "not_found":
                         entry.removed = True
                         logger.warning("LLM model %s returned 404; removed until restart", entry.label)
@@ -333,7 +336,7 @@ class LLMRouter:
                             await self.sleep(min(error.retry_after, self.last_model_max_wait))
                             continue
                         self._cool(entry, error)
-                    break  # next model, at once
+                break  # next model, at once
         raise last or LLMError("unavailable", "No LLM model is configured")
 
 

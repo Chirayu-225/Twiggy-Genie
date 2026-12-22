@@ -18,7 +18,7 @@ from app.agent.llm import DUMMY_SIGNATURE, LLMRouter, OpenAICompatProvider, get_
 from app.config import settings
 from app.db import SessionLocal
 from app.main import app
-from app.models import ChatMessage
+from app.models import ChatMessage, LLMCall
 
 MISSING = '[{"error": {"code": 400, "message": "Function call is missing a thought_signature in functionCall parts."}}]'
 
@@ -125,6 +125,22 @@ def test_groq_only_history_can_continue_on_gemini(chat):
     gemini = FakeAPI("gemini", [{"content": "Hello."}])
     assert text(chat("hi", gemini, conversation_id=events[0][1]["conversation_id"])) == "Hello."
     assert signatures(gemini.requests[0]) == [[DUMMY_SIGNATURE]]
+
+
+def test_a_400_moves_to_the_next_model_and_is_recorded(chat):
+    gemini = FakeAPI("gemini", httpx.Response(400, text=MISSING), [{"content": "Back."}])
+    groq = FakeAPI("groq", [{"tool_calls": [call("view_cart", id="fc_1")]}])
+    events = chat("cart?", gemini, groq)
+    assert text(events) == "Back."  # no cooldown: gemini gets the very next request
+    assert [(r.provider, r.status, r.error_kind) for r in rows(LLMCall, events)] == [
+        ("gemini", "error", "client"), ("groq", "ok", None), ("gemini", "ok", None)]
+
+
+def test_llm_unavailable_when_every_model_answers_400(chat):
+    apis = [FakeAPI(n, httpx.Response(400, text="bad")) for n in ("gemini", "groq")]
+    events = chat("hi", *apis)
+    assert [k for k, _ in events] == ["start", "error", "done"] and events[1][1]["code"] == "LLM_UNAVAILABLE"
+    assert [r.status for r in rows(LLMCall, events)] == ["error", "error"]
 
 
 # ---------- streamed signatures ----------
