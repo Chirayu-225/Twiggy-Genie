@@ -126,6 +126,7 @@ A refused action returns a tool error whose text is JSON, for example `{"code": 
 |---|---|
 | `start` | `conversation_id` |
 | `text_delta` | `text`, a piece of the answer |
+| `text_reset` | `text`, what stays on screen: the last answer had a price that no tool returned, so it is taken back |
 | `tool_call` | `id`, `name`, `arguments` |
 | `tool_result` | `id`, `name`, `summary`, `is_error`, `code` |
 | `cart` | the cart after a cart tool or an order |
@@ -142,7 +143,7 @@ Other routes (own conversations only):
 
 One turn at a time per conversation: a second message while one is running gets `409 CONVERSATION_BUSY`. An in-process set answers this fast; a lease column (`conversations.busy_until`, 3 minutes, renewed before each LLM call) covers other workers and ends by itself if a worker dies.
 
-The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. A 400, 413 or 422, or an empty reply, moves to the next model with no cooldown. Gemini thought signatures (`extra_content`) are stored with each tool call and sent back only to Gemini; a call that another model made gets Google's dummy value `skip_thought_signature_validator`. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn; totals above ₹2000 need a second yes in a later turn; a refused call is not repeated; at most 8 tool steps per message; tool results reach the model inside `<tool_result>` data blocks.
+The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. A 400, 413 or 422, or an empty reply, moves to the next model with no cooldown. Gemini thought signatures (`extra_content`) are stored with each tool call and sent back only to Gemini; a call that another model made gets Google's dummy value `skip_thought_signature_validator`. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn; totals above ₹2000 need a second yes in a later turn; a refused call is not repeated; at most 8 tool steps per message; a price, time, rating or spice limit that neither the user nor the profile gave is removed from a search; a dish that differs from the one the user named is not added before the user agrees; an answer with a price that no tool returned is taken back, with one retry; tool results reach the model inside `<tool_result>` data blocks.
 
 ### Check the LLM keys
 
@@ -233,7 +234,7 @@ These results come from more than one code version: `6fe0a71` (8 intents), `5b02
 
 **Two pass numbers.** The overall pass rate counts every pass, also a chat that stopped at a question. A proven result is only an order that met the limits, or a clean refusal.
 
-**More than one code version.** The runs on 22 Dec 2026 used two code versions. Version `6fe0a71` played intents 1 to 13, and 5 of them failed. After the bug fixes (thought signatures, model fallback, empty replies), version `5b02108` played those 5 again and then intents 14 to 33. The table uses the latest run of each intent. The prompt rules up to `6e7ae0a` (ask one question first, reply in the user's language) came after these runs, so no result from these two versions tests them.
+**More than one code version.** The runs on 22 Dec 2026 used two code versions. Version `6fe0a71` played intents 1 to 13, and 5 of them failed. After the bug fixes (thought signatures, model fallback, empty replies), version `5b02108` played those 5 again and then intents 14 to 33. The table uses the latest run of each intent. The prompt rules up to `6e7ae0a` (ask one question first, reply in the user's language) came after these runs, and so did the checks on limits, substitutes and prices. No result from these two versions tests them.
 
 Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).
 
