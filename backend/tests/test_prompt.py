@@ -14,8 +14,8 @@ def line(prompt, start):
     return next(text for text in prompt.splitlines() if text.startswith(start))
 
 
-def test_prompt_is_under_400_words_with_every_allergen():
-    assert len(LONGEST.split()) < 400
+def test_prompt_is_under_450_words_with_every_allergen():
+    assert len(LONGEST.split()) < 450
 
 
 def test_profile_values_are_filled_in():
@@ -39,3 +39,10 @@ def test_reply_language_follows_the_latest_message():
     assert "Reply in the language of the user's latest message" in rule
     assert "English gets English" in rule and "gets Hinglish" in rule
     assert "Kannada" not in LONGEST  # no list of example languages that a model may copy
+
+
+def test_rules_that_code_cannot_check_reliably_are_in_the_prompt():
+    assert "a tool returned in this chat" in line(LONGEST, "- Name only dishes") and "Search before" in LONGEST
+    assert "relax a diet or allergy" in line(LONGEST, "- Never offer")
+    rule = line(LONGEST, "- Named dish unavailable or unsafe")
+    assert "ask before adding another" in rule and "leave no new cart item" in rule
