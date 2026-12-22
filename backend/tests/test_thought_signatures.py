@@ -143,6 +143,23 @@ def test_llm_unavailable_when_every_model_answers_400(chat):
     assert [r.status for r in rows(LLMCall, events)] == ["error", "error"]
 
 
+def test_an_empty_reply_after_a_tool_call_moves_to_the_next_model(chat):
+    """Live intent 2: after add_to_cart a Groq model sent HTTP 200 with no text and no tool call."""
+    first = FakeAPI("groq", [{"tool_calls": [call("view_cart", id="fc_1")]}], [{"content": ""}], model="a")
+    second = FakeAPI("groq", [{"content": "Your cart is empty."}], model="b")
+    events = chat("cart?", first, second)
+    assert text(events) == "Your cart is empty."
+    assert [(r.model, r.status, r.error_kind) for r in rows(LLMCall, events)] == [
+        ("a", "ok", None), ("a", "error", "empty"), ("b", "ok", None)]
+    assert all(m.content or m.tool_calls for m in rows(ChatMessage, events))  # no empty message is stored
+
+
+def test_only_empty_replies_give_an_error_and_not_silence(chat):
+    events = chat("hi", FakeAPI("groq", [{"content": ""}]), FakeAPI("gemini", [{"content": " \n"}]))
+    assert events[-2][0] == "error" and events[-2][1] | {"message": ""} == {
+        "code": "LLM_UNAVAILABLE", "message": "", "kind": "empty"}
+
+
 # ---------- streamed signatures ----------
 
 @pytest.mark.parametrize("pieces", [

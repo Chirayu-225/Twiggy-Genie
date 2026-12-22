@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import anyio
 from sqlalchemy import or_, select
 
-from app.agent.llm import MODEL_SPECIFIC_STATUS, CallRecord, Completion, LLMError
+from app.agent.llm import MODEL_SPECIFIC_STATUS, CallRecord, Completion, LLMError, is_empty
 from app.config import settings
 from app.db import SessionLocal
 from app.models import LLMCall
@@ -204,7 +204,7 @@ class EvalRouter:
 
     async def _pick(self, chars: int, too_large: set[str], refused: set[str]) -> Any:
         """The first model that may take the request now. Sleeps through per-minute limits.
-        `refused`: models that already failed on this request (HTTP 400)."""
+        `refused`: models that already failed on this request (HTTP 400 or an empty reply)."""
         while True:
             now = self.limiter.clock()
             waits: list[tuple[datetime, str]] = []
@@ -261,14 +261,21 @@ class EvalRouter:
                     if isinstance(item, Completion):
                         if item.input_tokens:
                             self._ratio[label] = item.input_tokens / chars
+                        empty = is_empty(item)
                         await record(CallRecord(
-                            provider.name, provider.model, "ok", item.latency_ms, item.input_tokens, item.output_tokens,
+                            provider.name, provider.model, "error" if empty else "ok", item.latency_ms, item.input_tokens, item.output_tokens,
                             ((item.input_tokens or 0) * settings.llm_price_input_per_million
                              + (item.output_tokens or 0) * settings.llm_price_output_per_million) / 1e6,
+                            "empty" if empty else None,
                         ))
+                        if empty:
+                            self.last_error = LLMError("empty", f"{label} returned no text and no tool call")
+                            self.say(f"    {label} failed: empty reply")
+                            refused.add(label)
+                            break
                         yield item
                         return
-                    sent_text = True
+                    sent_text = sent_text or bool(item.strip())
                     yield item
             except LLMError as error:
                 self.last_error = error

@@ -232,6 +232,15 @@ def test_bad_key_stops_the_run_and_the_key_is_not_shown(world):
     assert "sk-test-key" not in EvalRouter.label(real)
 
 
+def test_a_400_or_an_empty_reply_moves_on_for_this_request_only(world):
+    for bad, kind in ((LLMError("client", "400 missing thought_signature", 400), "client"), ("", "empty")):
+        first, second = FakeModel(world, "gemini", "a", [bad]), FakeModel(world, "groq", "b")
+        router = make_router(world, first, second)
+        answer, records = ask(router)
+        assert answer.model == "b" and [(r.status, r.error_kind) for r in records] == [("error", kind), ("ok", None)]
+        assert ask(router)[0].model == "a" and world.slept == [] and router.stop is None
+
+
 def test_an_invalid_request_goes_up_without_a_stop(world):
     router = make_router(world, FakeModel(world, "groq", "a", [LLMError("client", "tool_use_failed", 400)]))
     with pytest.raises(LLMError):

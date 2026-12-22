@@ -56,7 +56,7 @@ class CallRecord:
 
 
 class LLMError(Exception):
-    """kind: rate_limit, server, timeout, network, not_found, client, config or unavailable."""
+    """kind: rate_limit, server, timeout, network, not_found, client, empty, config or unavailable."""
 
     def __init__(self, kind: str, message: str, status: int | None = None, retry_after: float | None = None,
                  daily: bool = False):
@@ -246,6 +246,11 @@ COOLDOWN_KINDS = {"rate_limit", "server", "timeout", "network"}
 MODEL_SPECIFIC_STATUS = {400, 413, 422}
 
 
+def is_empty(completion: Completion) -> bool:
+    """No text and no tool call. gpt-oss models sometimes do this with HTTP 200."""
+    return not completion.text.strip() and not completion.tool_calls
+
+
 @dataclass
 class ModelEntry:
     provider: OpenAICompatProvider  # one provider object = one model
@@ -266,6 +271,7 @@ class LLMRouter:
     - 404: the model is out for the rest of the process (one warning in the log).
     - 400, 413 or 422: the next model is tried at once, with no cooldown (see MODEL_SPECIFIC_STATUS).
     - Another 4xx (such as a bad key): stop, no fallback.
+    - An empty reply (no text, no tool call): recorded as an error, then the next model, no cooldown.
     - A model with no key or name is skipped.
     - After text has started to stream, no switch: the error goes up.
     """
@@ -312,13 +318,17 @@ class LLMRouter:
                 try:
                     async for item in provider.stream(messages, tools):
                         if isinstance(item, Completion):
+                            empty = is_empty(item)
                             await record(CallRecord(
-                                provider.name, provider.model, "ok", item.latency_ms,
-                                item.input_tokens, item.output_tokens, self._cost(item),
+                                provider.name, provider.model, "error" if empty else "ok", item.latency_ms,
+                                item.input_tokens, item.output_tokens, self._cost(item), "empty" if empty else None,
                             ))
+                            if empty:
+                                last = LLMError("empty", f"{entry.label} returned no text and no tool call")
+                                break
                             yield item
                             return
-                        sent_text = True
+                        sent_text = sent_text or bool(item.strip())
                         yield item
                 except LLMError as error:
                     last = error
