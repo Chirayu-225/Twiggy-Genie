@@ -14,6 +14,8 @@ Rules enforced here in code, not only in the prompt:
    first; the user's next message can agree.
 7. An answer with a price that no tool returned is taken back (text_reset event) and the model gets one
    more try. If that fails too, a fixed text replaces the answer.
+8. remove_from_cart, clear_cart and a lower quantity run only for dishes that the user clearly asked to
+   remove or reduce (removals.py). Otherwise the model must say what is in the cart and ask.
 At most `max_steps` tool calls run per user message.
 """
 
@@ -27,6 +29,7 @@ import anyio
 from app.agent import store
 from app.agent.checks import drop_unstated_limits, invented_prices, is_clear_yes, unagreed_substitute
 from app.agent.llm import CallRecord, Completion, LLMError, LLMRouter, ToolCall
+from app.agent.removals import removable
 from app.agent.tools import MCPToolbox, ToolOutcome
 from app.config import settings
 from app.models import ChatMessage
@@ -34,6 +37,7 @@ from app.models import ChatMessage
 logger = logging.getLogger(__name__)
 
 CART_RESULT_TOOLS = {"add_to_cart", "update_cart_item", "remove_from_cart", "clear_cart", "view_cart"}
+CART_CHANGES = CART_RESULT_TOOLS - {"view_cart"}
 # Their full result goes into the tool_result event, so the UI can draw the preview and order cards.
 DATA_TOOLS = {"preview_order", "place_order", "track_order", "cancel_order"}
 
@@ -107,6 +111,8 @@ class Agent:
         self.dish_names = dish_names or {}  # dish id -> name, for the substitute check
         self.user_texts: list[str] = []  # every user message of this conversation, set by run()
         self.tool_data: list[Any] = []  # every tool result of this conversation, set by run()
+        self.last_reply = ""  # Genie's last text before the user's message, set by run()
+        self.cart_before: dict[str, dict[str, Any]] | None = None  # dish id -> item, before this turn changed the cart
 
     async def run(self, message: str, system_prompt: str, state: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         turn = int(state.get("turn", 0)) + 1
@@ -123,6 +129,7 @@ class Agent:
                     {"role": "user", "content": message}]
         self.user_texts = [m.content for m in history if m.role == "user"] + [message]
         self.tool_data = [json.loads(m.content) for m in history if m.role == "tool"]
+        self.last_reply = next((m.content for m in reversed(history) if m.role == "assistant" and m.content.strip()), "")
         await in_thread(store.add_message, self.conversation_id, turn, "user", message)
 
         usage = {"llm_calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0, "cost": 0.0,
@@ -232,6 +239,8 @@ class Agent:
             outcome = blocked
         elif call.name == "add_to_cart" and (blocked := self._check_substitute(args, state)):
             outcome = blocked
+        elif call.name in CART_CHANGES and (blocked := await self._check_removal(call.name, args)):
+            outcome = blocked
         else:
             try:
                 outcome = await self.toolbox.call(call.name, args)
@@ -279,8 +288,8 @@ class Agent:
         if not is_clear_yes(self.user_texts[-1], preview["total"]):
             return refusal("LOOP_NO_CLEAR_YES",
                            "Not placed. The user's latest message is not a clear yes to this order. If it asks "
-                           "something, answer it. If it changes something, change the cart and call preview_order "
-                           "again. If the user said no, do not order. Otherwise ask the user to reply 'yes' to "
+                           "something, answer it. If it changes something, change only the dish that it names, and call "
+                           "preview_order again. If that dish is not in the cart, say what is in the cart and ask. If the user said no, do not order. Otherwise ask the user to reply 'yes' to "
                            "place the order.")
         if preview["extra"] and args.get("extra_confirm") is True and state.get("extra_allowed") != cid:
             state["extra_pending"] = {"cid": cid, "turn": turn, "total": preview["total"]}
@@ -300,6 +309,42 @@ class Agent:
                        f"Not added. The user asked for '{wanted}', and '{dish}' is a different dish. Search for "
                        f"'{wanted}' if you have not. If it is not available or not safe, tell the user why, name "
                        "a safe alternative from a menu result, and ask before you add it.")
+
+    async def _check_removal(self, name: str, args: dict[str, Any]) -> ToolOutcome | None:
+        """Runs before every cart change, so the first one of a turn saves the cart as the user knew it."""
+        if self.cart_before is None:
+            try:
+                cart = await self.toolbox.call("view_cart", {})  # not a step. The UI can change the cart too.
+            except Exception:
+                logger.exception("view_cart failed before a cart change")
+                cart = refusal("TOOL_ERROR", "The cart could not be read.")
+            if not cart.is_error:
+                self.cart_before = {item["dish_id"]: item for item in cart.data["items"]}
+            elif name != "add_to_cart":
+                return refusal("TOOL_ERROR", "Nothing was changed: the cart could not be read. Try again later.")
+        if name == "add_to_cart" or not self.cart_before:
+            return None
+        items, dish_id = self.cart_before, args.get("dish_id")
+        if name == "clear_cart":
+            wanted = set(items)
+        elif dish_id not in items:  # not in the cart, or added in this turn: the tool decides
+            return None
+        else:
+            wanted = {dish_id}
+        qty = args.get("qty")
+        lower = name == "update_cart_item"
+        if lower and not (isinstance(qty, int) and qty < items[dish_id]["qty"]):
+            return None
+        allowed = removable(self.user_texts[-1], [i["name"] for i in items.values()], last_reply=self.last_reply,
+                            previous=self.user_texts[-2] if len(self.user_texts) > 1 else "", reduce=lower)
+        if wanted <= {list(items)[n] for n in allowed}:
+            return None
+        listed = ", ".join(f"{i['name']} x{i['qty']}" for i in items.values())
+        return refusal("LOOP_REMOVAL_NOT_CLEAR",
+                       "Nothing was removed or reduced. The user's message does not clearly ask for this change. "
+                       f"The cart has: {listed}. If the user named something that is not in the cart, say so. Tell "
+                       "the user what is in the cart, ask which dish to remove or reduce, and wait for the answer. "
+                       "Do not try another cart change in its place.")
 
     @staticmethod
     def _update_state(name: str, args: Any, outcome: ToolOutcome, turn: int, state: dict[str, Any]) -> None:

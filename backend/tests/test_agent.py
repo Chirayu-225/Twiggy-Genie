@@ -18,7 +18,7 @@ from app.agent.llm import Completion, LLMError, LLMRouter, ToolCall, get_llm_rou
 from app.config import settings
 from app.db import SessionLocal
 from app.main import app
-from app.models import ChatMessage, Conversation, Dish, LLMCall
+from app.models import ChatMessage, Conversation, Dish, LLMCall, Restaurant
 
 DOSA, CHINESE = "D0001", "D0051"
 
@@ -546,6 +546,108 @@ def test_the_named_dish_and_then_an_extra_one_can_be_added(http, user):
     ]))
     events = chat(http, h, "egg fried rice and one more rice dish")
     assert results(events) == [("add_to_cart", "LOOP_SUBSTITUTE_NOT_AGREED"), ("add_to_cart", None), ("add_to_cart", None)]
+
+
+# ---------- removals: only what the user named ----------
+
+BIRYANI = "Veg Dum Biryani"
+
+
+def biryani_id() -> str:
+    """A biryani in an open restaurant. The city of the test user does not matter for the cart."""
+    with SessionLocal() as session:
+        return session.scalars(select(Dish.id).join(Restaurant, Restaurant.id == Dish.restaurant_id).where(
+            Restaurant.is_open, Dish.name.startswith(BIRYANI)).order_by(Dish.id)).first()
+
+
+def cart_with_biryani(http, h, qty=2) -> str:
+    dish_id = biryani_id()
+    response = http.post("/api/cart/items", headers=h, json={"dish_id": dish_id, "qty": qty})  # as from the cart panel
+    assert response.status_code == 200, response.text
+    return dish_id
+
+
+def cart_items(http, h) -> list[tuple[str, int]]:
+    return [(i["dish_id"], i["qty"]) for i in http.get("/api/cart", headers=h).json()["items"]]
+
+
+@pytest.mark.parametrize("tool", ["remove_from_cart", "clear_cart", "update_cart_item"])
+@pytest.mark.parametrize("message", ["yes but remove the raita", "raita hata do", "रायता हटा दो", "how long will it take?"])
+def test_a_dish_that_the_user_did_not_name_stays_in_the_cart(http, user, tool, message):
+    """Live bug: "yes but remove the raita" removed the only dish, a biryani."""
+    h = user()
+    dish_id = cart_with_biryani(http, h)
+    args = {"clear_cart": {}, "remove_from_cart": {"dish_id": dish_id}, "update_cart_item": {"dish_id": dish_id, "qty": 1}}[tool]
+    llm = ScriptedLLM("fake-a", [use((tool, args)), say("Your cart has only the biryani. What should I remove?")])
+    use_llms(llm)
+    assert results(chat(http, h, message)) == [(tool, "LOOP_REMOVAL_NOT_CLEAR")]
+    assert cart_items(http, h) == [(dish_id, 2)]
+    told = last_tool_data(llm.seen[1], tool)["message"]
+    assert f"The cart has: {BIRYANI}" in told and "ask which dish" in told
+
+
+def test_the_live_bug_from_preview_to_order(http, user):
+    h = user()
+    dish_id = cart_with_biryani(http, h, 1)
+    use_llms(ScriptedLLM("fake-a", [
+        use(("preview_order", {})), say("Reply yes to order."),
+        place(), use(("remove_from_cart", {"dish_id": dish_id})), say("There is no raita. Your cart has one biryani. Order it?"),
+        place(), say("Ordered."),
+    ]))
+    cid = conversation_id(chat(http, h, "show me the preview"))
+    second = chat(http, h, "yes but remove the raita", cid)
+    assert results(second) == [("place_order", "LOOP_NO_CLEAR_YES"), ("remove_from_cart", "LOOP_REMOVAL_NOT_CLEAR")]
+    assert cart_items(http, h) == [(dish_id, 1)] and orders(http, h) == []
+    assert results(chat(http, h, "yes", cid)) == [("place_order", None)]  # the cart and the preview are still good
+
+
+@pytest.mark.parametrize("message", ["remove it", "remove everything", "remove the veg dum biryani", "biryani hata do", "बिरयानी हटा दो"])
+@pytest.mark.parametrize("tool", ["remove_from_cart", "clear_cart"])
+def test_a_clear_removal_still_works(http, user, tool, message):
+    h = user()
+    dish_id = cart_with_biryani(http, h)
+    use_llms(ScriptedLLM("fake-a", [use((tool, {"dish_id": dish_id} if tool == "remove_from_cart" else {})), say("Done.")]))
+    assert results(chat(http, h, message)) == [(tool, None)] and cart_items(http, h) == []
+
+
+def test_a_yes_to_genies_own_question_removes_the_dish(http, user):
+    h = user()
+    dish_id = cart_with_biryani(http, h)
+    remove = use(("remove_from_cart", {"dish_id": dish_id}))
+    use_llms(ScriptedLLM("fake-a", [remove, say(f"There is no raita. Do you want me to remove the {BIRYANI}?"), remove, say("Done.")]))
+    first = chat(http, h, "remove the raita")
+    assert results(chat(http, h, "yes", conversation_id(first))) == [("remove_from_cart", None)] and cart_items(http, h) == []
+
+
+def test_a_quantity_can_go_up_freely_and_down_on_request(http, user):
+    h = user()
+    dish_id = cart_with_biryani(http, h)
+
+    def qty(n):
+        return use(("update_cart_item", {"dish_id": dish_id, "qty": n}))
+
+    use_llms(ScriptedLLM("fake-a", [qty(3), say("Three."), qty(1), say("One."), qty(4), qty(1), say("One.")]))
+    assert results(chat(http, h, "one more please")) == [("update_cart_item", None)]
+    assert results(chat(http, h, "make it one")) == [("update_cart_item", None)]
+    # the model can undo its own change in the same turn: the quantity is not below what the user had
+    assert results(chat(http, h, "hello")) == [("update_cart_item", None)] * 2
+    assert cart_items(http, h) == [(dish_id, 1)]
+
+
+def test_remove_it_does_not_reach_a_second_dish_after_the_first_removal(http, user):
+    """The check uses the cart from before the turn, so the last dish left is not "it"."""
+    h = user()
+    dish_id = cart_with_biryani(http, h, 1)
+    with SessionLocal() as session:
+        restaurant = session.get(Dish, dish_id).restaurant_id
+        other = session.scalars(select(Dish).where(Dish.restaurant_id == restaurant, ~Dish.name.startswith(BIRYANI))
+                                .order_by(Dish.id)).first()
+    assert http.post("/api/cart/items", headers=h, json={"dish_id": other.id}).status_code == 200
+    use_llms(ScriptedLLM("fake-a", [use(("remove_from_cart", {"dish_id": dish_id}), ("remove_from_cart", {"dish_id": other.id})),
+                                    say("Done.")]))
+    assert results(chat(http, h, "remove the veg dum biryani")) == [
+        ("remove_from_cart", None), ("remove_from_cart", "LOOP_REMOVAL_NOT_CLEAR")]
+    assert cart_items(http, h) == [(other.id, 1)]
 
 
 INVENTED = "Egg fried rice has egg. Would you like chicken fried rice (₹250)?"
