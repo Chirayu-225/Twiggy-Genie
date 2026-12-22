@@ -18,7 +18,7 @@ from app.agent.llm import Completion, LLMError, LLMRouter, ToolCall, get_llm_rou
 from app.config import settings
 from app.db import SessionLocal
 from app.main import app
-from app.models import ChatMessage, Conversation, LLMCall
+from app.models import ChatMessage, Conversation, Dish, LLMCall
 
 DOSA, CHINESE = "D0001", "D0051"
 
@@ -464,3 +464,33 @@ def test_a_price_limit_from_the_user_is_kept(http, user):
     chat(http, h, "R001 dishes under 250")
     seen = last_tool_data(llm.seen[1], "get_menu")
     assert all(d["price"] <= 250 for d in seen["dishes"]) and "limits_removed" not in seen
+
+
+def fried_rice(name: str) -> tuple[str, str]:
+    """(dish id, full name) of a fried rice dish at the first Chinese restaurant in Bengaluru."""
+    with SessionLocal() as session:
+        return session.execute(select(Dish.id, Dish.name).where(Dish.restaurant_id == "R019", Dish.name.startswith(name))
+                               .order_by(Dish.id)).first()
+
+
+def test_a_substitute_is_not_added_until_the_user_agrees(http, user):
+    """Live intent 12: another fried rice went into the cart in place of the unsafe one."""
+    h = user(allergens=["egg"])
+    dish_id, name = fried_rice("Schezwan Fried Rice")
+    add = use(("add_to_cart", {"dish_id": dish_id}))
+    use_llms(ScriptedLLM("fake-a", [add, say(f"Egg fried rice has egg. Do you want {name}?"), add, say("Added.")]))
+    first = chat(http, h, "egg fried rice please")
+    assert results(first) == [("add_to_cart", "LOOP_SUBSTITUTE_NOT_AGREED")]
+    assert http.get("/api/cart", headers=h).json()["items"] == []  # the question leaves nothing in the cart
+    assert results(chat(http, h, "yes", conversation_id(first))) == [("add_to_cart", None)]
+
+
+def test_the_named_dish_and_then_an_extra_one_can_be_added(http, user):
+    h = user()
+    wanted, extra = fried_rice("Egg Fried Rice")[0], fried_rice("Schezwan Fried Rice")[0]
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": extra})), use(("add_to_cart", {"dish_id": wanted})),
+        use(("add_to_cart", {"dish_id": extra})), say("Added both."),
+    ]))
+    events = chat(http, h, "egg fried rice and one more rice dish")
+    assert results(events) == [("add_to_cart", "LOOP_SUBSTITUTE_NOT_AGREED"), ("add_to_cart", None), ("add_to_cart", None)]

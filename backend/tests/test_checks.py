@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.agent.checks import drop_unstated_limits
+from app.agent.checks import drop_unstated_limits, named_dishes, unagreed_substitute
 
 
 @pytest.mark.parametrize("said, args, removed", [
@@ -27,3 +27,34 @@ def test_limits_that_nobody_gave_are_removed(said, args, removed):
 def test_a_limit_from_an_earlier_message_still_counts_and_other_tools_are_left_alone():
     assert drop_unstated_limits("get_menu", {"max_price": 200}, ["keep it under 200", "dosa"], 500)[1] == {}
     assert drop_unstated_limits("add_to_cart", {"dish_id": "D1", "max_price": 1}, ["x"], 500)[1] == {}
+
+
+MENU = ["Egg Fried Rice (Combo)", "Schezwan Fried Rice", "Hyderabadi Chicken Biryani (Large)", "Paneer Biryani",
+        "Chettinad Chicken", "Masala Dosa", "Mysore Masala Dosa", "Gulab Jamun", "Veg Hakka Noodles", "Butter Chicken"]
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("egg fried rice please", ["egg fried rice"]),  # not also 'fried rice'
+    ("chicken biryani for two", ["chicken biryani"]),
+    ("order 10 paneer biryanis for the office", ["paneer biryani"]),
+    ("chicken biryani and gulab jamun", ["chicken biryani", "gulab jamun"]),
+    ("get me a light jain lunch", []), ("something spicy under 300", []), ("a dessert under 150", []),
+    ("chinese food, I am allergic to soy", []), ("yes", []), ("make it two", []), ("chicken please", []),
+])
+def test_named_dishes(message, expected):
+    assert named_dishes(message, MENU) == expected
+
+
+@pytest.mark.parametrize("message, dish, cart, wanted", [
+    ("egg fried rice please", "Schezwan Fried Rice (Regular)", [], "egg fried rice"),  # live intent 12
+    ("chicken biryani for two", "Chettinad Chicken (Large)", [], "chicken biryani"),  # live intent 22
+    ("chicken biryani for two", "Hyderabadi Chicken Biryani", [], None),
+    ("a light jain lunch", "Masala Dosa", [], None),  # no dish was named
+    ("yes", "Schezwan Fried Rice", [], None),  # the user agreed in a new message
+    ("chicken biryani and something sweet", "Gulab Jamun", ["Hyderabadi Chicken Biryani"], None),
+    ("chicken biryani and egg fried rice", "Schezwan Fried Rice", ["Hyderabadi Chicken Biryani"], "egg fried rice"),
+    ("remove the masala dosa and add a dessert", "Gulab Jamun", [], None),  # a change: the prompt covers it
+    ("butter chicken or paneer biryani", "Paneer Biryani", [], None),
+])
+def test_a_different_dish_needs_the_users_yes(message, dish, cart, wanted):
+    assert unagreed_substitute(message, dish, cart, MENU) == wanted

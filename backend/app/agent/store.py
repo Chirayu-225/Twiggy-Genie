@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, or_, select, update
 from app.agent.llm import CallRecord
 from app.db import SessionLocal
 from app.errors import CommerceError
-from app.models import ChatMessage, Conversation, LLMCall, Profile, User
+from app.models import ChatMessage, Conversation, Dish, LLMCall, Profile, User
 
 HISTORY_LIMIT = 40  # messages sent back to the model
 LEASE = timedelta(seconds=180)  # renewed before every LLM call of a turn
@@ -90,6 +90,17 @@ def load_profile(user_id: int) -> dict[str, Any]:
         user = session.get(User, user_id)
         profile = session.scalar(select(Profile).where(Profile.user_id == user_id))
         return {"diet": profile.diet, "allergens": list(profile.allergens), "city": user.city, "budget": profile.default_budget}
+
+
+_dish_names: dict[str, str] = {}
+
+
+def dish_names() -> dict[str, str]:
+    """Dish id -> name. The menus do not change while the app runs, so this is read once."""
+    if not _dish_names:
+        with SessionLocal() as session:
+            _dish_names.update({dish_id: name for dish_id, name in session.execute(select(Dish.id, Dish.name))})
+    return _dish_names
 
 
 def load_history(conversation_id: int) -> list[ChatMessage]:

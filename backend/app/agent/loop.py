@@ -9,6 +9,8 @@ Rules enforced here in code, not only in the prompt:
    turn that comes after the turn where the loop or server asked for it.
 5. A price, time, rating or spice limit that neither the user nor the profile gave is removed from a
    search or menu call. The call runs without it, and the result tells the model.
+6. If the user's message names a dish, a different dish is not added in its place. The model must ask
+   first; the user's next message can agree.
 At most `max_steps` tool calls run per user message.
 """
 
@@ -20,7 +22,7 @@ from typing import Any
 import anyio
 
 from app.agent import store
-from app.agent.checks import drop_unstated_limits
+from app.agent.checks import drop_unstated_limits, unagreed_substitute
 from app.agent.llm import CallRecord, Completion, LLMError, LLMRouter, ToolCall
 from app.agent.tools import MCPToolbox, ToolOutcome
 from app.config import settings
@@ -84,12 +86,13 @@ async def in_thread(fn, *args, **kwargs):
 
 class Agent:
     def __init__(self, *, router: LLMRouter, toolbox: MCPToolbox, conversation_id: int, max_steps: int | None = None,
-                 budget: int | None = None):
+                 budget: int | None = None, dish_names: dict[str, str] | None = None):
         self.router = router
         self.toolbox = toolbox
         self.conversation_id = conversation_id
         self.max_steps = settings.agent_max_steps if max_steps is None else max_steps
         self.budget = budget  # from the profile
+        self.dish_names = dish_names or {}  # dish id -> name, for the substitute check
         self.user_texts: list[str] = []  # every user message of this conversation, set by run()
 
     async def run(self, message: str, system_prompt: str, state: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
@@ -200,6 +203,8 @@ class Agent:
                               "This exact call was already refused in this turn. Do not repeat it; tell the user why.")
         elif call.name == "place_order" and (blocked := self._check_place_order(args, turn, state)):
             outcome = blocked
+        elif call.name == "add_to_cart" and (blocked := self._check_substitute(args, state)):
+            outcome = blocked
         else:
             try:
                 outcome = await self.toolbox.call(call.name, args)
@@ -217,6 +222,9 @@ class Agent:
             refused.add(key)
             if not str(outcome.code).startswith("LOOP_"):
                 tool_errors.append(outcome.data)
+        elif call.name in CART_RESULT_TOOLS and call.name != "view_cart":
+            # The cart changed, so a dish refused as a substitute may now be a welcome extra.
+            refused.difference_update({k for k in refused if k.startswith("add_to_cart")})
         self._update_state(call.name, args, outcome, turn, state)
         yield event("tool_result", id=call.id, name=call.name, summary=summarize(call.name, outcome),
                     is_error=outcome.is_error, code=outcome.code,
@@ -247,6 +255,18 @@ class Agent:
                            "a second time and wait for the reply before extra_confirm true.")
         return None
 
+    def _check_substitute(self, args: dict[str, Any], state: dict[str, Any]) -> ToolOutcome | None:
+        dish = self.dish_names.get(str(args.get("dish_id")))
+        if dish is None:  # an unknown id: the tool answers with its own error
+            return None
+        wanted = unagreed_substitute(self.user_texts[-1], dish, state.get("cart_dishes", []), self.dish_names.values())
+        if wanted is None:
+            return None
+        return refusal("LOOP_SUBSTITUTE_NOT_AGREED",
+                       f"Not added. The user asked for '{wanted}', and '{dish}' is a different dish. Search for "
+                       f"'{wanted}' if you have not. If it is not available or not safe, tell the user why, name "
+                       "a safe alternative from a menu result, and ask before you add it.")
+
     @staticmethod
     def _update_state(name: str, args: Any, outcome: ToolOutcome, turn: int, state: dict[str, Any]) -> None:
         data = outcome.data
@@ -254,7 +274,10 @@ class Agent:
             state["previews"][data["confirmation_id"]] = {
                 "turn": turn, "total": data["total"], "extra": bool(data["requires_extra_confirmation"]),
             }
+        elif name in CART_RESULT_TOOLS and not outcome.is_error:
+            state["cart_dishes"] = [item["name"] for item in data.get("items", [])]
         elif name == "place_order" and not outcome.is_error:
+            state["cart_dishes"] = []
             state["previews"] = {}
             state["extra_pending"] = None
             state["extra_allowed"] = None

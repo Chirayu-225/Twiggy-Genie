@@ -58,6 +58,7 @@ async def chat(
         if body.conversation_id is None:
             busy.try_acquire(conversation_id, ttl)
         profile = await anyio.to_thread.run_sync(store.load_profile, user.id)
+        names = await anyio.to_thread.run_sync(store.dish_names)
     except Exception:
         # Release only what this request took. A 409 from the database means another worker holds it.
         if body.conversation_id is not None:
@@ -73,7 +74,8 @@ async def chat(
             yield sse("start", {"conversation_id": conversation_id})
             try:
                 async with MCPToolbox(settings.mcp_internal_url, token) as toolbox:
-                    agent = Agent(router=llm, toolbox=toolbox, conversation_id=conversation_id, budget=profile["budget"])
+                    agent = Agent(router=llm, toolbox=toolbox, conversation_id=conversation_id,
+                                  budget=profile["budget"], dish_names=names)
                     async for item in agent.run(body.message, system_prompt, state):
                         yield sse(item["type"], item["data"])
             except Exception:

@@ -47,3 +47,49 @@ def drop_unstated_limits(tool: str, args: dict[str, Any], user_texts: Iterable[s
         if not stated:
             removed[name] = value
     return {k: v for k, v in args.items() if k not in removed}, removed
+
+
+# ---------- a different dish in place of the one that the user named ----------
+
+# The user talks about a change or an exception, so a dish in the text may not be the one they want.
+CHANGE_WORDS = re.compile(r"\b(not|instead|remove|replace|swap|cancel|without|except|don'?t)\b|\bother than\b", re.I)
+
+
+def words(text: str) -> list[str]:
+    """Lower-case words without a plural s, so 'biryanis' equals 'biryani'."""
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+            for w in re.findall(r"[a-z]+", text.lower())]
+
+
+def base_name(dish: str) -> str:
+    return dish.split(" (")[0]
+
+
+def named_dishes(message: str, menu_names: Iterable[str]) -> list[str]:
+    """Dishes that the message names: a full dish name from the menus, or its last two words
+    ('chicken biryani' for 'Hyderabadi Chicken Biryani'). Only the longest match of each is kept."""
+    phrases = set()
+    for name in menu_names:
+        parts = words(base_name(name))
+        phrases.add(" ".join(parts))
+        if len(parts) > 2:
+            phrases.add(" ".join(parts[-2:]))
+    text = f" {' '.join(words(message))} "
+    found = [p for p in phrases if p and f" {p} " in text]
+    return sorted(p for p in found if not any(p != q and f" {p} " in f" {q} " for q in found))
+
+
+def unagreed_substitute(message: str, dish: str, cart: Iterable[str], menu_names: Iterable[str]) -> str | None:
+    """The dish that the user named and did not get, if adding `dish` would replace it without asking.
+    None if the user named no dish, the dish fits, or each named dish is already in the cart."""
+    if CHANGE_WORDS.search(message):
+        return None
+    named = named_dishes(message, menu_names)
+
+    def is_a(name: str, phrase: str) -> bool:
+        return set(phrase.split()) <= set(words(base_name(name)))
+
+    if any(is_a(dish, phrase) for phrase in named):
+        return None
+    in_cart = list(cart)
+    return next((p for p in named if not any(is_a(c, p) for c in in_cart)), None)
