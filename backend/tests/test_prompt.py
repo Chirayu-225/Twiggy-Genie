@@ -32,3 +32,10 @@ def test_a_request_with_no_clear_need_gets_one_question_before_any_cart_change()
 
 def test_a_clear_request_gets_action_and_no_question():
     assert "act without a question" in line(LONGEST, "- Otherwise the request is clear")
+
+
+def test_reply_language_follows_the_latest_message():
+    rule = line(LONGEST, "Keep replies short")
+    assert "Reply in the language of the user's latest message" in rule
+    assert "English gets English" in rule and "gets Hinglish" in rule
+    assert "Kannada" not in LONGEST  # no list of example languages that a model may copy
