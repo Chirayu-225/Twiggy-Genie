@@ -209,6 +209,37 @@ Password for all four: `TwiggyDemo-2026`
 
 A reset sets the password, city and profile back to these values, empties the cart and signs out old sessions. Orders and chats are kept.
 
+## Evals
+
+`backend/scripts/eval.py` plays the 40 sample intents (`data/intents.json`) through the real chat route, agent loop and MCP server. A scripted user sends the request and answers "yes" to a preview. Each intent gets a new user. Success and violations are judged from the database (previews, orders, dish data), not from the agent's words. The one exception is a clarifying question, which is read from the reply.
+
+<!-- eval:start -->
+**Not run yet.** No real results exist. Run the eval, then `python scripts/eval.py --report`.
+<!-- eval:end -->
+
+Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).
+
+Commands, from `backend` with the venv active and the keys in `.env`:
+
+```powershell
+python scripts/eval.py --limit 1               # one intent, to check the setup
+python scripts/eval.py --resume                # every intent that has no result yet
+python scripts/eval.py --intents 5,11          # only these, again
+python scripts/eval.py --resume --max-calls 30 # stop after 30 LLM requests
+python scripts/eval.py --report                # write the summary, the failure log and the table
+```
+
+**Free-tier limits.** The real cost is 0. The notional cost uses `EVAL_PRICE_IN` and `EVAL_PRICE_OUT` (USD per 1M tokens; the defaults 0.30 and 2.50 are the paid price of `gemini-3.5-flash-lite`) for every model.
+
+| Limit per model | Gemini | Groq |
+|---|---|---|
+| Requests per minute | 5 (`EVAL_GEMINI_RPM`) | 10 (`EVAL_GROQ_RPM`) |
+| Tokens per minute | 250,000 (`EVAL_GEMINI_TPM`) | 8,000 (`EVAL_GROQ_TPM`) |
+| Requests per day | 20 (`EVAL_GEMINI_RPD`), new day at midnight Pacific time | 100 (`EVAL_GROQ_RPD`), last 24 hours |
+| Tokens per day | not set | 200,000 (`EVAL_GROQ_TPD`), last 24 hours |
+
+The script waits at a per-minute limit. It stops when no model has daily quota left. If only a small model has quota and an intent grows too large for it, the script puts that intent off and continues (at most 3 times per run). At the end it prints the intents that are left and the time to resume. It counts requests from the `llm_calls` table, so a restart keeps the count. Do not delete the eval users during a run: their `llm_calls` rows go with them. Requests from `probe_llm.py`, or from an app on another database, are not in the count.
+
 ## AI usage log
 
 | Date | Tool | Work done |
