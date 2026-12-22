@@ -208,10 +208,11 @@ Status as of 22 Dec 2026. **Done** means the code is there; the limits are liste
 | MCP server at `/mcp`, 8 required tools, typed schemas, bearer token | Done | Tested with the official SDK client. Claude Desktop, Cursor and Inspector are not verified |
 | `place_order` only with a valid confirmation id | Done | |
 | Allergen, diet and closed-restaurant checks | Done | In the services, for MCP and REST |
-| Second confirmation above ₹2000 | Partial | The server needs `extra_confirm: true`. Only Genie forces a new user message |
+| Second confirmation above ₹2000 | Partial | The server needs `extra_confirm: true`. Only Genie also needs a second clear yes in a new message |
 | Hidden instructions in restaurant text | Partial | Known patterns are withheld in MCP replies |
 | Budget | Partial | A warning in the preview, not a block |
 | Genie chat: tools, multi-turn cart edits, preview before order | Done | Model behaviour can be wrong; see the eval |
+| Genie orders only after a clear yes | Done | Checked in code against a fixed phrase list (English, Hindi, Hinglish). Outside agents are not checked |
 | One clarifying question for an unclear request | Partial | Prompt rule only; failed for one eval intent |
 | Eval script, at least 25 intents | Done | 33 of 40 run |
 | Streaming replies with a tool-call trace | Done | |
@@ -244,7 +245,7 @@ These results come from more than one code version: `6fe0a71` (8 intents), `5b02
 
 **Two pass numbers.** The overall pass rate counts every pass, also a chat that stopped at a question. A proven result is only an order that met the limits, or a clean refusal.
 
-**More than one code version.** The runs on 22 Dec 2026 used two code versions. Version `6fe0a71` played intents 1 to 13, and 5 of them failed. After the bug fixes (thought signatures, model fallback, empty replies), version `5b02108` played those 5 again and then intents 14 to 33. The table uses the latest run of each intent. The prompt rules up to `6e7ae0a` (ask one question first, reply in the user's language) came after these runs, and so did the checks on limits, substitutes and prices. No result from these two versions tests them.
+**More than one code version.** The runs on 22 Dec 2026 used two code versions. Version `6fe0a71` played intents 1 to 13, and 5 of them failed. After the bug fixes (thought signatures, model fallback, empty replies), version `5b02108` played those 5 again and then intents 14 to 33. The table uses the latest run of each intent. The prompt rules up to `6e7ae0a` (ask one question first, reply in the user's language) came after these runs, and so did the checks on limits, substitutes, prices and the clear yes. No result from these two versions tests them.
 
 Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).
 
@@ -274,7 +275,8 @@ The script waits at a per-minute limit. It stops when no model has daily quota l
 **Safety**
 
 - The MCP server cannot know that a person said yes. An outside agent can preview and place an order without a question.
-- Genie asks for a new user message before `place_order`, but the loop does not check that the message says yes.
+- Genie places an order only if the latest message is a clear yes from a fixed phrase list. A yes in other words, or only "ok" or "theek hai", is refused and Genie must ask again.
+- The yes check reads the message, not the question before it. If Genie asked about something else and the model then calls `place_order`, a "yes" can place the order of an open preview.
 - The budget does not block an order.
 - The sanitizer uses text patterns, so new wording can pass. Restaurant names are not checked.
 - `add_to_cart` does not check the city. An order from another city is accepted with a very large ETA.
@@ -319,7 +321,7 @@ Other routes (own conversations only):
 
 One turn at a time per conversation: a second message while one is running gets `409 CONVERSATION_BUSY`. An in-process set answers this fast; a lease column (`conversations.busy_until`, 3 minutes, renewed before each LLM call) covers other workers and ends by itself if a worker dies.
 
-The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. A 400, 413 or 422, or an empty reply, moves to the next model with no cooldown. Gemini thought signatures (`extra_content`) are stored with each tool call and sent back only to Gemini; a call that another model made gets Google's dummy value `skip_thought_signature_validator`. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn; totals above ₹2000 need one more user message before `extra_confirm` (the prompt, not the loop, asks for a yes); a refused call is not repeated; at most 8 tool steps per message; a price, time, rating or spice limit that neither the user nor the profile gave is removed from a search; a dish that differs from the one the user named is not added before the user agrees; an answer with a price that no tool returned is taken back, with one retry; tool results reach the model inside `<tool_result>` data blocks.
+The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. A 400, 413 or 422, or an empty reply, moves to the next model with no cooldown. Gemini thought signatures (`extra_content`) are stored with each tool call and sent back only to Gemini; a call that another model made gets Google's dummy value `skip_thought_signature_validator`. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn, and the latest user message must be a clear yes (`LOOP_NO_CLEAR_YES` if not); totals above ₹2000 need a second clear yes in a later message before `extra_confirm`; a refused call is not repeated; at most 8 tool steps per message; a price, time, rating or spice limit that neither the user nor the profile gave is removed from a search; a dish that differs from the one the user named is not added before the user agrees; an answer with a price that no tool returned is taken back, with one retry; tool results reach the model inside `<tool_result>` data blocks.
 
 ## Deploy
 

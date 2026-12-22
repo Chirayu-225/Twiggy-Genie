@@ -217,12 +217,17 @@ ETA is the longest preparation time in the order plus travel time. Travel is the
 
 The server cannot see the user. It can prove that a preview came before the order, but not that a person said yes. An outside agent can call `preview_order` and `place_order` one after the other, and can send `extra_confirm: true` without a question.
 
-Genie adds rules in `backend/app/agent/loop.py`: `place_order` needs a preview from an earlier user message, and `extra_confirm` needs one more user message. The loop does not read that message to find a "yes". The prompt asks the model to do that.
+Genie adds rules in `backend/app/agent/loop.py`: `place_order` needs a preview from an earlier user message, and the latest user message must be a clear yes. Above ₹2000, `extra_confirm` needs a second clear yes in a later message.
+
+`is_clear_yes` in `backend/app/agent/checks.py` uses an allow list of English, Hindi and Hinglish phrases. Every word of the message must be in the list, and at least one phrase must be a yes. So "no", a question, a change, "yes but remove the raita" and unknown words are refused with `LOOP_NO_CLEAR_YES`, and the model must ask again. A number is allowed only if it is the total of the preview.
+
+The check has two limits. A yes in words that are not in the list costs one more message. And it reads the message, not the question before it: a "yes" to another question can still place the order of an open preview if the model calls `place_order`.
 
 ## Agent checks
 
 The loop checks what the model does, not only what the prompt asks:
 
+- An order needs a clear yes in the latest user message (see above).
 - At most 8 tool calls for one user message.
 - A refused call is not sent again in the same turn.
 - A search limit that neither the user nor the profile gave is removed.
@@ -247,7 +252,7 @@ Eight descriptions in the dataset hold instructions for an AI. `sanitizer.py` ma
 | Choice | `place_order` works only with a random, single-use id that the server made, bound to the user and to a hash of the cart, valid for 10 minutes |
 | Reason | An outside agent does not read the Genie prompt, so a prompt rule protects nothing at `/mcp`. Restaurant text can also try to tell a model to skip the question |
 | Cost | Each cart change needs a new preview |
-| Limit | It proves a preview of the same cart, not a human yes |
+| Limit | It proves a preview of the same cart, not a human yes. Only Genie checks for the yes |
 
 ### Guardrails are in the service layer
 
@@ -255,7 +260,7 @@ Eight descriptions in the dataset hold instructions for an AI. `sanitizer.py` ma
 |---|---|
 | Choice | MCP tools and REST routes call the same services, and the services call the pure functions in `guardrails.py` |
 | Reason | One copy of each rule, the same result on both doors, and tests without a database for the rules |
-| Cost | The Genie-only checks (invented price, substitute, unstated limit) are not in this layer, so an outside agent does not get them |
+| Cost | The Genie-only checks (clear yes, invented price, substitute, unstated limit) are not in this layer, so an outside agent does not get them |
 
 The budget of the profile is a warning in the preview, not a block.
 
