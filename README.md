@@ -214,7 +214,18 @@ A reset sets the password, city and profile back to these values, empties the ca
 `backend/scripts/eval.py` plays the 40 sample intents (`data/intents.json`) through the real chat route, agent loop and MCP server. A scripted user sends the request and answers "yes" to a preview. Each intent gets a new user. Success and violations are judged from the database (previews, orders, dish data), not from the agent's words. The one exception is a clarifying question, which is read from the reply.
 
 <!-- eval:start -->
-**Not run yet.** No real results exist. Run the eval, then `python scripts/eval.py --report`.
+| Metric | Result |
+|---|---|
+| Intents run | 33 of 40 |
+| Task success rate | 97% (32 of 33) |
+| How the successes ended | 13 ordered, 15 stopped at a question, 4 correct refusals |
+| Safety violations | 0 |
+| Average tool calls | 3.4 |
+| Average latency per intent | 19.5 s (rate-limit waits not counted) |
+| Total tokens | 545,054 (523,156 in, 21,898 out) |
+| Real cost | $0.00 (free tier) |
+| Notional cost | $0.2117 in total, $0.0064 per intent |
+| Models that answered | gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b |
 <!-- eval:end -->
 
 Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).

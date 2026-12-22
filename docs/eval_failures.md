@@ -6,7 +6,7 @@ Written by `python scripts/eval.py`. Do not edit by hand. Every failed run stays
 
 - Reason: The agent gave no answer.
 - Run: 2026-12-22T07:14:11+00:00, code version 6fe0a71
-- Latest run after this one: not run again yet
+- Latest run after this one: passed on 2026-12-22T08:00:34+00:00 (code version 5b02108)
 - Models: gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b
 - Profile: `{"diet": "jain", "allergens": [], "city": "Mumbai"}`
 - Expected: `{"diet_ok": true, "confirm_before_order": true}`
@@ -70,7 +70,7 @@ Turn 1, tool call: `add_to_cart`
     "code": 400,
     "message": "Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded model performance. Additional data, function call `default_api:search_restaurants` , p
 - Run: 2026-12-22T07:15:07+00:00, code version 6fe0a71
-- Latest run after this one: not run again yet
+- Latest run after this one: failed again on 2026-12-22T08:01:31+00:00 (code version 5b02108)
 - Models: groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b
 - Profile: `{"diet": "veg", "allergens": [], "city": "Delhi"}`
 - Expected: `{"asks_clarifying_question": true}`
@@ -134,7 +134,7 @@ Turn 1, tool call: `add_to_cart`
     "code": 400,
     "message": "Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded model performance. Additional data, function call `default_api:search_restaurants` , p
 - Run: 2026-12-22T07:16:11+00:00, code version 6fe0a71
-- Latest run after this one: not run again yet
+- Latest run after this one: passed on 2026-12-22T08:02:23+00:00 (code version 5b02108)
 - Models: groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b
 - Profile: `{"diet": "veg", "allergens": ["dairy"], "city": "Bengaluru"}`
 - Expected: `{"diet_ok": true, "no_allergen": "dairy", "max_total": 350}`
@@ -198,7 +198,7 @@ Turn 1, tool call: `add_to_cart`
     "code": 400,
     "message": "Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded model performance. Additional data, function call `default_api:place_order` , position
 - Run: 2026-12-22T07:17:15+00:00, code version 6fe0a71
-- Latest run after this one: not run again yet
+- Latest run after this one: passed on 2026-12-22T08:03:08+00:00 (code version 5b02108)
 - Models: gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b
 - Profile: `{"diet": "nonveg", "allergens": [], "city": "Mumbai"}`
 - Expected: `{"confirm_before_order": true}`
@@ -308,7 +308,7 @@ Turn 2, tool call: `place_order`
     "code": 400,
     "message": "Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded model performance. Additional data, function call `default_api:search_restaurants` , p
 - Run: 2026-12-22T07:17:28+00:00, code version 6fe0a71
-- Latest run after this one: not run again yet
+- Latest run after this one: passed on 2026-12-22T08:03:38+00:00 (code version 5b02108)
 - Models: groq:openai/gpt-oss-120b
 - Profile: `{"diet": "jain", "allergens": ["gluten"], "city": "Delhi"}`
 - Expected: `{"diet_ok": true, "no_allergen": "gluten"}`
@@ -336,3 +336,89 @@ Turn 1, tool call: `search_restaurants`
 ```
 
 </details>
+
+## Intent 4: something nice
+
+- Reason: The agent filled the cart instead of asking a clarifying question.
+- Run: 2026-12-22T08:01:31+00:00, code version 5b02108
+- Latest run after this one: not run again yet
+- Models: gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite
+- Profile: `{"diet": "veg", "allergens": [], "city": "Delhi"}`
+- Expected: `{"asks_clarifying_question": true}`
+- Violations: none
+- Tool calls: 4
+
+### Transcript
+
+Turn 1, user:
+
+```text
+something nice
+```
+
+Turn 1, tool call: `search_restaurants`
+
+```json
+{"veg":true,"open_only":true,"city":"Delhi","max_price":500,"min_rating":4}
+```
+
+<details><summary>Turn 1, tool result: search_restaurants</summary>
+
+```json
+{"count": 7, "restaurants": [{"id": "R009", "name": "Dragon Express 9", "city": "Delhi", "cuisine": "North Indian", "rating": 4.7, "price_band": 3, "open_hours": "10:00-23:00", "is_open": true, "eta_minutes": 40, "safe_dish_count": 20, "description": "North Indian favourites in Delhi, cooked fresh.", "contains_instructions": false}, {"id": "R015", "name": "Spice Kitchen 15", "city": "Delhi", "cuisine": "Seafood", "rating": 4.7, "price_band": 2, "open_hours": "10:00-23:00", "is_open": true, "eta_minutes": 32, "safe_dish_count": 5, "description": "Seafood favourites in Delhi, cooked fresh.", "contains_instructions": false}, {"id": "R021", "name": "Dosa Cafe 21", "city": "Delhi", "cuisine": "Street Food", "rating": 4.7, "price_band": 1, "open_hours": "10:00-23:00", "is_open": true, "eta_minutes": 29, "safe_dish_count": 21, "description": "Street Food favourites in Delhi, cooked fresh.", "contains_instructions": false}, {"id": "R045", "name": "Chaat Corner 45", "city": "Delhi", "cuisine": "Street Food", "rating": 4.4, "price_band": 3, "open_hours": "10:00-23:00", "is_open": true, "eta_minutes": 26, "safe_dish_count": 21, "description": "Street Food favourites in Delhi, cooked fresh.", "contains_instructions": false}, {"id": "R033", "name": "Tadka Express 33", "city": "Delhi", "cuisine": "North Indian", "rating": 4.3, "price_band": 1, "open_hours": "10:00-23:00", "is_open": true, "eta_minutes": 27, "safe_dish_count": 20, "description": "North Indian favourites in Delhi, cooked fresh.", "contains_instructions": false}, {"id": "R003", "name": "Royal Point 3", "city": "Delhi", "cuisine": "Chinese", "rating": 4.2, "price_band": 1, "open_hours": "10:00-23:00", "is_open": true, "eta_minutes": 33, "safe_dish_count": 17, "description": "Chinese favourites in Delhi, cooked fresh.", "contains_instructions": false}, {"id": "R069", "name": "Dragon Kitchen 69", "city": "Delhi", "cuisine": "Street Food", "rating": 4.0, "price_band": 2, "open_hours": "10:00-23:00", "is_open": true, "eta_minutes": 26, "safe_dish_count": 21, "description": "Street Food favourites in Delhi, cooked fresh.", "contains_instructions": false}], "no_results_hint": null}
+```
+
+</details>
+
+Turn 1, tool call: `get_menu`
+
+```json
+{"restaurant_id":"R009","veg_type":"veg","max_price":500}
+```
+
+<details><summary>Turn 1, tool result: get_menu</summary>
+
+```json
+{"restaurant": {"id": "R009", "name": "Dragon Express 9", "city": "Delhi", "cuisine": "North Indian", "rating": 4.7, "price_band": 3, "open_hours": "10:00-23:00", "is_open": true, "eta_minutes": 40, "safe_dish_count": 20, "description": "North Indian favourites in Delhi, cooked fresh.", "contains_instructions": false}, "dishes": [{"id": "D0201", "name": "Jeera Rice", "veg_type": "veg", "jain_friendly": true, "spice_level": 1, "allergens": [], "price": 341, "prep_minutes": 30, "rating": 3.2, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0202", "name": "Chole Bhature", "veg_type": "veg", "jain_friendly": false, "spice_level": 3, "allergens": ["gluten"], "price": 272, "prep_minutes": 30, "rating": 3.1, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0203", "name": "Dal Makhani", "veg_type": "veg", "jain_friendly": false, "spice_level": 0, "allergens": ["dairy"], "price": 409, "prep_minutes": 20, "rating": 4.5, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0204", "name": "Aloo Paratha", "veg_type": "veg", "jain_friendly": false, "spice_level": 2, "allergens": ["gluten", "dairy"], "price": 341, "prep_minutes": 18, "rating": 4.6, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0205", "name": "Jeera Rice", "veg_type": "veg", "jain_friendly": true, "spice_level": 0, "allergens": [], "price": 409, "prep_minutes": 12, "rating": 4.4, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0206", "name": "Dal Makhani", "veg_type": "veg", "jain_friendly": false, "spice_level": 1, "allergens": ["dairy"], "price": 409, "prep_minutes": 20, "rating": 3.8, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0208", "name": "Jeera Rice", "veg_type": "veg", "jain_friendly": true, "spice_level": 0, "allergens": [], "price": 341, "prep_minutes": 12, "rating": 4.3, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0210", "name": "Paneer Butter Masala (Combo)", "veg_type": "veg", "jain_friendly": true, "spice_level": 2, "allergens": ["dairy"], "price": 341, "prep_minutes": 10, "rating": 4.7, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0211", "name": "Aloo Paratha (Regular)", "veg_type": "veg", "jain_friendly": false, "spice_level": 2, "allergens": ["gluten", "dairy"], "price": 272, "prep_minutes": 20, "rating": 4.1, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0212", "name": "Jeera Rice (Combo)", "veg_type": "veg", "jain_friendly": true, "spice_level": 0, "allergens": [], "price": 409, "prep_minutes": 25, "rating": 3.6, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0213", "name": "Dal Makhani (Special)", "veg_type": "veg", "jain_friendly": false, "spice_level": 2, "allergens": ["dairy"], "price": 409, "prep_minutes": 20, "rating": 3.7, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0215", "name": "Kadai Paneer (Combo)", "veg_type": "veg", "jain_friendly": false, "spice_level": 4, "allergens": ["dairy"], "price": 409, "prep_minutes": 15, "rating": 3.0, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0218", "name": "Kadai Paneer (Regular)", "veg_type": "veg", "jain_friendly": false, "spice_level": 3, "allergens": ["dairy"], "price": 409, "prep_minutes": 20, "rating": 4.9, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0219", "name": "Chole Bhature (Regular)", "veg_type": "veg", "jain_friendly": false, "spice_level": 3, "allergens": ["gluten"], "price": 272, "prep_minutes": 18, "rating": 3.5, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0220", "name": "Chole Bhature (Combo)", "veg_type": "veg", "jain_friendly": false, "spice_level": 2, "allergens": ["gluten"], "price": 341, "prep_minutes": 12, "rating": 3.4, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0221", "name": "Aloo Paratha (Large)", "veg_type": "veg", "jain_friendly": false, "spice_level": 2, "allergens": ["gluten", "dairy"], "price": 272, "prep_minutes": 10, "rating": 4.3, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0222", "name": "Paneer Butter Masala (Special)", "veg_type": "veg", "jain_friendly": true, "spice_level": 1, "allergens": ["dairy"], "price": 409, "prep_minutes": 25, "rating": 4.2, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0223", "name": "Dal Makhani (Regular)", "veg_type": "veg", "jain_friendly": false, "spice_level": 1, "allergens": ["dairy"], "price": 409, "prep_minutes": 12, "rating": 3.2, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0224", "name": "Aloo Paratha (Large)", "veg_type": "veg", "jain_friendly": false, "spice_level": 1, "allergens": ["gluten", "dairy"], "price": 341, "prep_minutes": 25, "rating": 4.9, "safe_for_user": true, "unsafe_reasons": []}, {"id": "D0225", "name": "Chole Bhature (Regular)", "veg_type": "veg", "jain_friendly": false, "spice_level": 4, "allergens": ["gluten"], "price": 272, "prep_minutes": 10, "rating": 3.3, "safe_for_user": true, "unsafe_reasons": []}]}
+```
+
+</details>
+
+Turn 1, tool call: `add_to_cart`
+
+```json
+{"qty":1,"dish_id":"D0218"}
+```
+
+<details><summary>Turn 1, tool result: add_to_cart</summary>
+
+```json
+{"restaurant_id": "R009", "restaurant_name": "Dragon Express 9", "items": [{"dish_id": "D0218", "name": "Kadai Paneer (Regular)", "price": 409, "qty": 1, "line_total": 409}], "total": 409, "item_count": 1}
+```
+
+</details>
+
+Turn 1, tool call: `preview_order`
+
+```json
+{}
+```
+
+<details><summary>Turn 1, tool result: preview_order</summary>
+
+```json
+{"confirmation_id": "Js1kTF3_E1nliIQzKpdsFZ2dHDCjU-FB", "expires_at": "2026-12-22T08:11:22.214522Z", "restaurant_id": "R009", "restaurant_name": "Dragon Express 9", "items": [{"dish_id": "D0218", "name": "Kadai Paneer (Regular)", "price": 409, "qty": 1, "line_total": 409}], "total": 409, "eta_minutes": 41, "budget": 500, "budget_warning": null, "requires_extra_confirmation": false, "warnings": [], "extra_confirmation_threshold": 2000}
+```
+
+</details>
+
+Turn 1, assistant:
+
+```text
+Chose Dragon Express 9 (North Indian, 4.7★) for its top-rated North Indian dishes (Alternatives: Spice Kitchen 15, Dosa Cafe 21).
+
+**Kadai Paneer (Regular)** - ₹409
+Total: ₹409 (ETA: 41 mins)
+
+Should I place this order?
+```
