@@ -94,6 +94,41 @@ def error_from_response(status: int, headers: httpx.Headers, body: str) -> LLMEr
     return LLMError("client", f"{status} request refused: {short}", status)
 
 
+# Google's documented value for a function call that Gemini did not make, so it has no real signature.
+DUMMY_SIGNATURE = "skip_thought_signature_validator"
+
+
+def _signature(call: dict[str, Any]) -> str | None:
+    return ((call.get("extra_content") or {}).get("google") or {}).get("thought_signature")
+
+
+def _sign(call: dict[str, Any]) -> dict[str, Any]:
+    extra = call.get("extra_content") or {}
+    google = {**(extra.get("google") or {}), "thought_signature": DUMMY_SIGNATURE}
+    return {**call, "extra_content": {**extra, "google": google}}
+
+
+def messages_for(provider_name: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The history in the form that this provider accepts. The input is not changed.
+
+    Gemini 3 refuses a function call without its thought signature. A real signature goes back
+    unchanged. Gemini signs only the first call of a parallel group, so a group with a real signature
+    is left as it is. A group with none (made by another model, or old history) gets the dummy.
+    Other providers get only the standard fields, so never extra_content.
+    """
+    out = []
+    for message in messages:
+        calls = message.get("tool_calls")
+        if calls:
+            if provider_name != "gemini":
+                calls = [{k: c[k] for k in ("id", "type", "function") if k in c} for c in calls]
+            elif not any(_signature(c) for c in calls):
+                calls = [_sign(c) for c in calls]
+            message = {**message, "tool_calls": calls}
+        out.append(message)
+    return out
+
+
 class OpenAICompatProvider:
     def __init__(
         self,
@@ -122,7 +157,7 @@ class OpenAICompatProvider:
             raise LLMError("config", f"{self.name} has no API key or model set")
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": messages_for(self.name, messages),
             "stream": True,
             "stream_options": {"include_usage": True},
         }
@@ -180,6 +215,8 @@ class OpenAICompatProvider:
 def _merge_tool_call(calls: dict[int, dict[str, Any]], piece: dict[str, Any]) -> None:
     """Tool calls stream in pieces keyed by index. Some providers send the whole call at once and no index."""
     index = piece.get("index")
+    if index is None and calls and not piece.get("id") and not (piece.get("function") or {}).get("name"):
+        index = max(calls)  # a later piece of the last call, e.g. its thought signature
     if index is None:
         same_id = [i for i, c in calls.items() if piece.get("id") and c["id"] == piece.get("id")]
         index = same_id[0] if same_id else len(calls)
@@ -193,7 +230,14 @@ def _merge_tool_call(calls: dict[int, dict[str, Any]], piece: dict[str, Any]) ->
         entry["arguments"] += function["arguments"]
     for key, value in piece.items():
         if key not in ("index", "id", "type", "function"):
-            entry["extra"][key] = value
+            entry["extra"][key] = _merged(entry["extra"].get(key), value)
+
+
+def _merged(old: Any, new: Any) -> Any:
+    """Join nested objects, so a later piece cannot erase a signature that came before it."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        return {**old, **{k: _merged(old.get(k), v) for k, v in new.items()}}
+    return old if new is None else new
 
 
 Sleep = Callable[[float], Awaitable[None]]
