@@ -259,6 +259,63 @@ python scripts/eval.py --report                # write the summary, the failure 
 
 The script waits at a per-minute limit. It stops when no model has daily quota left. If only a small model has quota and an intent grows too large for it, the script puts that intent off and continues (at most 3 times per run). At the end it prints the intents that are left and the time to resume. It counts requests from the `llm_calls` table, so a restart keeps the count. Do not delete the eval users during a run: their `llm_calls` rows go with them. Requests from `probe_llm.py`, or from an app on another database, are not in the count.
 
+## Deploy
+
+One free Render web service runs one Docker image: the UI, `/api` and `/mcp` on one address. The database is on Supabase. Nothing here needs a card. `Dockerfile` builds the UI with Node 22 and runs FastAPI on Python 3.11. At start, the container runs `alembic upgrade head` and then uvicorn on `$PORT`.
+
+### Steps
+
+1. In Supabase, open **Connect** and copy the **Session pooler** string (port 5432). Do not use the direct connection: it is IPv6 only on the free plan, and Render has no outbound IPv6.
+2. Put that string in the local `.env` and load the data once. The image has no data files, and a free service has no shell. From `backend`, with the venv active:
+
+```powershell
+alembic upgrade head
+python scripts/seed.py
+python scripts/create_demo_users.py
+```
+
+3. Push the repo to GitHub and wait until the **CI** workflow is green.
+4. In Render, sign in with GitHub, then select **New > Blueprint** and this repo. Render reads `render.yaml` and asks for `DATABASE_URL`, `GEMINI_API_KEY` and `GROQ_API_KEY`. Check that the plan is **Free**, then apply.
+5. Wait for the deploy, then test the live link. If the name `twiggy-genie` is taken, Render adds letters to the address, so copy it from the dashboard.
+
+```powershell
+$BASE = "https://twiggy-genie.onrender.com"
+Invoke-RestMethod "$BASE/health"    # status: ok
+```
+
+6. Open the link in an incognito window, log in with a test login and send one message.
+7. Set up the ping (below).
+
+Later pushes to `main` deploy only after CI passes. A push that changes only the README, `docs/`, `data/`, tests or eval files starts no deploy.
+
+### Environment variables
+
+| Variable | Needed on Render | Value |
+|---|---|---|
+| `DATABASE_URL` | yes, secret | Supabase session pooler string |
+| `GEMINI_API_KEY`, `GROQ_API_KEY` | yes, secret | One key is enough to run; both give more daily quota |
+| `GEMINI_MODELS`, `GROQ_MODELS` | set in `render.yaml` | Model names, best first |
+| `PORT` | set in `render.yaml` | `10000` (local default: `8000`) |
+| `SIM_STAGE_SECONDS` | set in `render.yaml` | Seconds per order status stage |
+| `LLM_PRICE_INPUT_PER_MILLION`, `LLM_PRICE_OUTPUT_PER_MILLION` | set in `render.yaml` | `0` on the free tiers |
+| `MCP_INTERNAL_URL` | no | Default: `http://localhost:$PORT/mcp` |
+| `PUBLIC_URL` | no | Default: `RENDER_EXTERNAL_URL` (Render sets it), else `http://localhost:$PORT` |
+| `EVAL_*` | no | Only for the eval script on a laptop |
+| `SECRET_KEY` | no | No code reads it: tokens are random and stored as hashes |
+
+### Keep the service awake
+
+A free service stops after 15 minutes with no traffic, and the next visitor waits about a minute. A ping every 10 minutes prevents this. [cron-job.org](https://cron-job.org) is free:
+
+1. Create an account and select **Create cronjob**.
+2. Title: `Twiggy Genie health`. URL: the live link plus `/health`.
+3. Schedule: every 10 minutes. Method: GET.
+4. Turn on the notification for failed runs, then save. Use the test run: the status must be `200`.
+
+`/health` sends one small query to the database. It answers `503` if the database does not answer within 4 seconds, and Render then restarts the service.
+
+**Free limits.** Render gives 750 instance hours per month for the whole workspace, and one service that never sleeps uses 744 hours in a 31-day month. So keep no second free web service in the same workspace, or all of them stop before the month ends.
+
 ## AI usage log
 
 | Date | Tool | Work done |
