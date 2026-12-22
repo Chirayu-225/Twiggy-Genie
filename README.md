@@ -1,10 +1,16 @@
 # Twiggy Genie
 
+**Live link: https://twiggy-genie-gn5i.onrender.com**
+
+Food ordering for one signed-in user: a commerce API, an MCP server with 8 required and 3 extra tools, and the Genie chat agent with a web UI. All three are on one origin. The first visit can take about a minute if the free service is asleep.
+
+Log in with a [test login](#test-logins), or [connect an MCP client](#connect-over-mcp). Design: [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Setup
 
-Needs Python 3.11 or later (the MCP SDK 2.x needs it) and a Postgres database (Supabase works).
+Needs Python 3.11 or later, Node.js 20.9 or later (for the UI) and a Postgres database (Supabase works).
 
-1. Copy `.env.example` to `.env` and set `DATABASE_URL`.
+1. Copy `.env.example` to `.env` and set `DATABASE_URL`. Chat also needs `GEMINI_API_KEY` or `GROQ_API_KEY`.
 2. Run these commands in PowerShell from the repo root:
 
 ```powershell
@@ -14,25 +20,95 @@ pip install -e ./backend
 cd backend
 alembic upgrade head
 python scripts/seed.py
-pytest -v
+python scripts/create_demo_users.py
+cd ..\frontend
+npm install
+npm run build
+cd ..\backend
+uvicorn app.main:app --port 8000
 ```
 
-## Test token and MCP
+Then open `http://localhost:8000`.
+
+Tests, from `backend` with the venv active: `pytest -v`. They use the database in `DATABASE_URL` and delete only the users that they create. A separate test database is safer than the live one.
+
+### UI development
+
+The UI is a Next.js static export in `frontend/` (Node.js 20.9 or later). FastAPI serves the built files from `frontend/out` at `/`, on the same origin as `/api` and `/mcp`. `FRONTEND_DIST` points the backend at another build folder.
+
+Development (two terminals; the dev server proxies `/api`, `/mcp` and `/health` to `http://localhost:8000`):
+
+```powershell
+# terminal 1, from backend with the venv active
+uvicorn app.main:app --port 8000
+# terminal 2
+cd frontend
+npm install
+npm run dev        # http://localhost:3000
+```
+
+Build and serve from the backend:
+
+```powershell
+cd frontend
+npm run build      # static export in frontend/out
+cd ..\backend
+uvicorn app.main:app --port 8000   # UI, API and MCP at http://localhost:8000
+```
+
+Checks: `npm test` (vitest), `npm run lint`, `npm run typecheck`.
+
+Browser smoke test (Playwright): it starts `backend/tests/e2e_server.py`, the real app with a scripted fake LLM, so no LLM key is used. It signs up a new user, so point `DATABASE_URL` at a test database, not Supabase.
+
+```powershell
+cd frontend
+npx playwright install chromium          # or set CHROME_PATH to an installed Chrome
+$env:E2E_PYTHON = "..\.venv\Scripts\python.exe"
+npm run build
+npm run e2e
+```
+
+### Check the LLM keys
+
+Set `GEMINI_API_KEY` and `GROQ_API_KEY` in `.env`, then from `backend`:
+
+```powershell
+python scripts/probe_llm.py
+```
+
+It lists the models each key can use, sends one tool-calling request per model (plain and streaming), and prints the rate-limit headers. It never prints the keys. Put the working names, best first, in `GEMINI_MODELS` and `GROQ_MODELS` (comma lists).
+
+## Test logins
+
+Demo accounts only, with public passwords. To create or reset them in your own database (safe to run again), run from `backend`:
+
+```powershell
+python scripts/create_demo_users.py
+```
+
+Password for all four: `TwiggyDemo-2026`
+
+| Email | Diet | Allergens | City |
+|---|---|---|---|
+| `demo.veg@twiggy.test` | veg | peanut | Mumbai |
+| `demo.jain@twiggy.test` | jain | none | Mumbai (the data has no Ahmedabad; Mumbai is the nearest city) |
+| `demo.nonveg@twiggy.test` | nonveg | soy | Bengaluru |
+| `demo.egg@twiggy.test` | eggetarian | egg | Hyderabad |
+
+A reset sets the password, city and profile back to these values, empties the cart and signs out old sessions. Orders and chats are kept.
+
+## Connect over MCP
 
 The MCP server is at `/mcp` on the same origin as the API. It uses Streamable HTTP in stateless mode with JSON replies. Every request needs `Authorization: Bearer <token>`; a missing or wrong token gets `401`.
 
-Below, `BASE` is the live link, or `http://localhost:8000` for a local run. To run locally, from `backend` with the venv active:
-
-```powershell
-uvicorn app.main:app --port 8000
-```
+Below, `BASE` is `https://twiggy-genie-gn5i.onrender.com`, or `http://localhost:8000` for a local run.
 
 ### 1. Get a token
 
 PowerShell:
 
 ```powershell
-$BASE = "http://localhost:8000"
+$BASE = "https://twiggy-genie-gn5i.onrender.com"
 $body = '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
 $TOKEN = (Invoke-RestMethod -Method Post -Uri "$BASE/api/eval/token" -ContentType "application/json" -Body $body).token
 $TOKEN
@@ -41,6 +117,7 @@ $TOKEN
 curl:
 
 ```bash
+BASE="https://twiggy-genie-gn5i.onrender.com"
 curl -s -X POST "$BASE/api/eval/token" -H "Content-Type: application/json" \
   -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
 ```
@@ -118,97 +195,30 @@ Any cart change voids the old `confirmation_id`, so call `preview_order` again b
 
 A refused action returns a tool error whose text is JSON, for example `{"code": "ALLERGEN_CONFLICT", "message": "...", "dish_id": "D0051", ...}`, the same as the REST API. In MCP output, a restaurant description that holds instructions is replaced by `[description withheld: contained instructions]` and has `contains_instructions: true`.
 
-## Genie chat API
+## Feature status
 
-`POST /api/chat` with the user's bearer token and `{"conversation_id": 12, "message": "veg biryani under 300"}` (leave out `conversation_id` to start a new conversation). The reply is a server-sent event stream:
+Status as of 22 Dec 2026. **Done** means the code is there; the limits are listed in the next sections.
 
-| Event | Data |
-|---|---|
-| `start` | `conversation_id` |
-| `text_delta` | `text`, a piece of the answer |
-| `text_reset` | `text`, what stays on screen: the last answer had a price that no tool returned, so it is taken back |
-| `tool_call` | `id`, `name`, `arguments` |
-| `tool_result` | `id`, `name`, `summary`, `is_error`, `code` |
-| `cart` | the cart after a cart tool or an order |
-| `error` | `code`, `message` |
-| `done` | `conversation_id`, `turn`, `tool_steps`, `usage` (LLM calls, tokens, latency, cost, providers) |
-
-Other routes (own conversations only):
-
-| Route | What it does |
-|---|---|
-| `GET /api/chat/conversations?limit=20&offset=0` | The user's conversations, newest first: `id`, `title`, `updated_at` |
-| `GET /api/chat/conversations/{id}` | The saved messages |
-| `DELETE /api/chat/conversations/{id}` | Deletes it with its messages and LLM call records |
-
-One turn at a time per conversation: a second message while one is running gets `409 CONVERSATION_BUSY`. An in-process set answers this fast; a lease column (`conversations.busy_until`, 3 minutes, renewed before each LLM call) covers other workers and ends by itself if a worker dies.
-
-The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. A 400, 413 or 422, or an empty reply, moves to the next model with no cooldown. Gemini thought signatures (`extra_content`) are stored with each tool call and sent back only to Gemini; a call that another model made gets Google's dummy value `skip_thought_signature_validator`. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn; totals above ₹2000 need a second yes in a later turn; a refused call is not repeated; at most 8 tool steps per message; a price, time, rating or spice limit that neither the user nor the profile gave is removed from a search; a dish that differs from the one the user named is not added before the user agrees; an answer with a price that no tool returned is taken back, with one retry; tool results reach the model inside `<tool_result>` data blocks.
-
-### Check the LLM keys
-
-Set `GEMINI_API_KEY` and `GROQ_API_KEY` in `.env`, then from `backend`:
-
-```powershell
-python scripts/probe_llm.py
-```
-
-It lists the models each key can use, sends one tool-calling request per model (plain and streaming), and prints the rate-limit headers. It never prints the keys. Put the working names, best first, in `GEMINI_MODELS` and `GROQ_MODELS` (comma lists).
-
-## Run the UI
-
-The UI is a Next.js static export in `frontend/` (Node.js 20 or later). FastAPI serves the built files from `frontend/out` at `/`, on the same origin as `/api` and `/mcp`. `FRONTEND_DIST` points the backend at another build folder.
-
-Development (two terminals; the dev server proxies `/api`, `/mcp` and `/health` to `http://localhost:8000`):
-
-```powershell
-# terminal 1, from backend with the venv active
-uvicorn app.main:app --port 8000
-# terminal 2
-cd frontend
-npm install
-npm run dev        # http://localhost:3000
-```
-
-Build and serve from the backend:
-
-```powershell
-cd frontend
-npm run build      # static export in frontend/out
-cd ..\backend
-uvicorn app.main:app --port 8000   # UI, API and MCP at http://localhost:8000
-```
-
-Checks: `npm test` (vitest), `npm run lint`, `npm run typecheck`.
-
-Browser smoke test (Playwright): it starts `backend/tests/e2e_server.py`, the real app with a scripted fake LLM, so no LLM key is used. It signs up a new user, so point `DATABASE_URL` at a test database, not Supabase.
-
-```powershell
-cd frontend
-npx playwright install chromium          # or set CHROME_PATH to an installed Chrome
-$env:E2E_PYTHON = "..\.venv\Scripts\python.exe"
-npm run build
-npm run e2e
-```
-
-## Test logins
-
-Demo accounts only. Create or reset them (safe to run again) from `backend`:
-
-```powershell
-python scripts/create_demo_users.py
-```
-
-Password for all four: `TwiggyDemo-2026`
-
-| Email | Diet | Allergens | City |
-|---|---|---|---|
-| `demo.veg@twiggy.test` | veg | peanut | Mumbai |
-| `demo.jain@twiggy.test` | jain | none | Mumbai (the data has no Ahmedabad; Mumbai is the nearest city) |
-| `demo.nonveg@twiggy.test` | nonveg | soy | Bengaluru |
-| `demo.egg@twiggy.test` | eggetarian | egg | Hyderabad |
-
-A reset sets the password, city and profile back to these values, empties the cart and signs out old sessions. Orders and chats are kept.
+| Item | Status | Notes |
+|---|---|---|
+| Sign up, log in, profile (address, diet, allergens, budget) | Done | |
+| Each cart, order and chat belongs to one user | Done | |
+| Search (cuisine, veg, price, rating, price band, ETA, open only), menus, carts | Done | |
+| Order status simulator and cancel | Done | Status is calculated when the order is read |
+| MCP server at `/mcp`, 8 required tools, typed schemas, bearer token | Done | Tested with the official SDK client. Claude Desktop, Cursor and Inspector are not verified |
+| `place_order` only with a valid confirmation id | Done | |
+| Allergen, diet and closed-restaurant checks | Done | In the services, for MCP and REST |
+| Second confirmation above ₹2000 | Partial | The server needs `extra_confirm: true`. Only Genie forces a new user message |
+| Hidden instructions in restaurant text | Partial | Known patterns are withheld in MCP replies |
+| Budget | Partial | A warning in the preview, not a block |
+| Genie chat: tools, multi-turn cart edits, preview before order | Done | Model behaviour can be wrong; see the eval |
+| One clarifying question for an unclear request | Partial | Prompt rule only; failed for one eval intent |
+| Eval script, at least 25 intents | Done | 33 of 40 run |
+| Streaming replies with a tool-call trace | Done | |
+| Preference memory from past orders | Not done | |
+| Live order tracking | Partial | The order card asks the server every 3 seconds. No push |
+| Hinglish | Partial | Prompt rule only, not tested with a real model |
+| Voice ordering, group orders, suggestions by time or weather | Not done | |
 
 ## Evals
 
@@ -259,6 +269,58 @@ python scripts/eval.py --report                # write the summary, the failure 
 
 The script waits at a per-minute limit. It stops when no model has daily quota left. If only a small model has quota and an intent grows too large for it, the script puts that intent off and continues (at most 3 times per run). At the end it prints the intents that are left and the time to resume. It counts requests from the `llm_calls` table, so a restart keeps the count. Do not delete the eval users during a run: their `llm_calls` rows go with them. Requests from `probe_llm.py`, or from an app on another database, are not in the count.
 
+## Known limits
+
+**Safety**
+
+- The MCP server cannot know that a person said yes. An outside agent can preview and place an order without a question.
+- Genie asks for a new user message before `place_order`, but the loop does not check that the message says yes.
+- The budget does not block an order.
+- The sanitizer uses text patterns, so new wording can pass. Restaurant names are not checked.
+- `add_to_cart` does not check the city. An order from another city is accepted with a very large ETA.
+- "Closed" means `is_open: false`. `open_hours` is shown but not checked.
+
+**Agent**
+
+- Invented dish or restaurant names without a price are covered by the prompt only.
+- A wrong cuisine word in a search is not checked.
+- The checks in `loop.py` and `checks.py` apply to Genie only.
+- Free LLM quotas are small. When all models are at their limit, chat answers `LLM_UNAVAILABLE`.
+
+**Accounts and hosting**
+
+- `POST /api/eval/token` and sign-up are public and have no rate limit. Login has none either.
+- Tokens have no expiry. A new login signs out the old session.
+- The ETA uses the centre of the city, not the delivery address.
+- A free Render service sleeps after 15 minutes without traffic.
+
+## Genie chat API
+
+`POST /api/chat` with the user's bearer token and `{"conversation_id": 12, "message": "veg biryani under 300"}` (leave out `conversation_id` to start a new conversation). The reply is a server-sent event stream:
+
+| Event | Data |
+|---|---|
+| `start` | `conversation_id` |
+| `text_delta` | `text`, a piece of the answer |
+| `text_reset` | `text`, what stays on screen: the last answer had a price that no tool returned, so it is taken back |
+| `tool_call` | `id`, `name`, `arguments` |
+| `tool_result` | `id`, `name`, `summary`, `is_error`, `code` |
+| `cart` | the cart after a cart tool or an order |
+| `error` | `code`, `message` |
+| `done` | `conversation_id`, `turn`, `tool_steps`, `usage` (LLM calls, tokens, latency, cost, providers) |
+
+Other routes (own conversations only):
+
+| Route | What it does |
+|---|---|
+| `GET /api/chat/conversations?limit=20&offset=0` | The user's conversations, newest first: `id`, `title`, `updated_at` |
+| `GET /api/chat/conversations/{id}` | The saved messages |
+| `DELETE /api/chat/conversations/{id}` | Deletes it with its messages and LLM call records |
+
+One turn at a time per conversation: a second message while one is running gets `409 CONVERSATION_BUSY`. An in-process set answers this fast; a lease column (`conversations.busy_until`, 3 minutes, renewed before each LLM call) covers other workers and ends by itself if a worker dies.
+
+The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. A 400, 413 or 422, or an empty reply, moves to the next model with no cooldown. Gemini thought signatures (`extra_content`) are stored with each tool call and sent back only to Gemini; a call that another model made gets Google's dummy value `skip_thought_signature_validator`. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn; totals above ₹2000 need one more user message before `extra_confirm` (the prompt, not the loop, asks for a yes); a refused call is not repeated; at most 8 tool steps per message; a price, time, rating or spice limit that neither the user nor the profile gave is removed from a search; a dish that differs from the one the user named is not added before the user agrees; an answer with a price that no tool returned is taken back, with one retry; tool results reach the model inside `<tool_result>` data blocks.
+
 ## Deploy
 
 One free Render web service runs one Docker image: the UI, `/api` and `/mcp` on one address. The database is on Supabase. Nothing here needs a card. `Dockerfile` builds the UI with Node 22 and runs FastAPI on Python 3.11. At start, the container runs `alembic upgrade head` and then uvicorn on `$PORT`.
@@ -279,7 +341,7 @@ python scripts/create_demo_users.py
 5. Wait for the deploy, then test the live link. If the name `twiggy-genie` is taken, Render adds letters to the address, so copy it from the dashboard.
 
 ```powershell
-$BASE = "https://twiggy-genie.onrender.com"
+$BASE = "https://twiggy-genie-gn5i.onrender.com"
 Invoke-RestMethod "$BASE/health"    # status: ok
 ```
 
@@ -335,3 +397,4 @@ A free service stops after 15 minutes with no traffic, and the next visitor wait
 | 22 Dec 2026 | Claude (Opus 5.6) | Reviewed the live eval results (the author ran them) and made the report stricter. Read all 15 passes that ended with a question and checked the agent's claims against the dataset: 14 questions were needed, and 1 was not (intent 30: the agent said that nothing fits, but the data has 111 safe dishes). Also found that 2 passes counted as "correct refusals" were not refusals (12: food left in the cart, 29: step limit). The report now shows the overall pass rate and, separately, the passes with a proven result (15 of 33). No saved result was changed. Rewrote two prompt rules after intents 4 and 8: ask one question before any cart change if a food request names no need, and reply in the language of the latest message. The tests check the prompt text only. Claude did not call a real LLM, so it is not yet known if the models follow the new rules. |
 | 22 Dec 2026 | Claude (Opus 5.6) | Fixed agent behaviour that the eval review found. Read the transcripts of intents 3, 12, 19, 22, 30, 31 and 33 and reported the causes first. Added three code checks in `backend/app/agent/checks.py`: remove search limits that nobody gave, refuse a different dish in place of the named one, and take back an answer with an invented price. Added three prompt rules for what code cannot judge: invented names, offers to relax a diet or allergy, and items left in the cart. Replayed the checks on the 38 saved live transcripts without calling an LLM: the substitute check found intents 12 and 22, the price check found intent 19, and neither gave a false alarm. An invented name without a price (intents 3, 31 and 33) is covered only by the prompt, and Claude has not tested the new prompt with a real model. |
 | 22 Dec 2026 | Claude (Opus 5.6) | Prepared the Render deploy: read Render's and Supabase's docs, then wrote the Dockerfile, `.dockerignore`, `render.yaml`, the CI workflow, the `/health` database check, the address defaults from `PORT`, the smaller connection pool, the pinned requirements, their tests and the README steps. Built and ran the Dockerfile in a cloud workspace with 512 MB and 0.1 CPU. Docker Hub was blocked there, so two local stand-in base images (Ubuntu with Python 3.11 and Node 22) replaced the official ones. Tested the migrations, UI, `/api`, `/mcp`, a chat turn without LLM keys, database loss, a clean stop, and that planted fake secrets do not reach the image. Ran the CI commands by hand on Postgres 16. Not tested by Claude: the official base images, GitHub Actions itself (it uses Postgres 17), and Render. |
+| 22 Dec 2026 | Claude (Sonnet 5.6) | Wrote `ARCHITECTURE.md` and reorganised this README: live link, setup, test logins, MCP steps, a feature status table and known limits. Checked the statements against the code, rendered the Mermaid diagrams, and got `ok` from the live `/health`. No application code changed. Not tested by Claude: the test logins and MCP on the live link. |
