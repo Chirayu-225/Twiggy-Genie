@@ -1,0 +1,46 @@
+# Render Blueprint: one free web service. It creates no database (that is Supabase) and nothing paid.
+# Secrets have sync: false: Render asks for them when the Blueprint is created. Never write a value here.
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass # deploy a push only after the GitHub Actions checks pass
+    buildFilter:
+      ignoredPaths: # these do not change the image, so they start no deploy
+        - README.md
+        - docs/**
+        - data/**
+        - .github/**
+        - backend/tests/**
+        - backend/evals/**
+        - backend/scripts/**
+    envVars:
+      # Secrets
+      - key: DATABASE_URL # Supabase session pooler, port 5432
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      # Settings
+      - key: PORT
+        value: "10000"
+      - key: GEMINI_MODELS
+        value: gemini-2.5-flash,gemini-3.5-flash-lite
+      - key: GROQ_MODELS
+        value: openai/gpt-oss-120b,openai/gpt-oss-20b
+      - key: SIM_STAGE_SECONDS
+        value: "20"
+      - key: LLM_PRICE_INPUT_PER_MILLION
+        value: "0"
+      - key: LLM_PRICE_OUTPUT_PER_MILLION
+        value: "0"
+      # Not set on purpose, because the app works them out:
+      #   MCP_INTERNAL_URL = http://localhost:$PORT/mcp
+      #   PUBLIC_URL       = RENDER_EXTERNAL_URL, which Render sets to the service's https address
+      # Not used by the live app: SECRET_KEY (no code reads it) and EVAL_* (the eval runs on a laptop).
