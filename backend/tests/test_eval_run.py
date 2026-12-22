@@ -77,6 +77,41 @@ def test_summary_numbers(monkeypatch):
         assert part in text, part
 
 
+def tool_row(intent_id, *results, **changes):
+    transcript = [{"turn": 1, "role": "tool", "content": json.dumps(r), "tool_calls": None, "tool_name": "x"} for r in results]
+    return row(intent_id, transcript=transcript, **changes)
+
+
+def test_the_report_separates_proven_results_from_other_passes():
+    rows = [
+        row(1),
+        tool_row(2, {"count": 0}, outcome="ended"),  # a clean refusal
+        tool_row(3, {"item_count": 1}, {"item_count": 0}, outcome="ended"),  # the cart is empty again: also clean
+        tool_row(4, {"item_count": 1}, outcome="ended"),  # food left in the cart: not a refusal
+        tool_row(5, {"code": "LOOP_STEP_LIMIT", "message": "x"}, outcome="ended"),  # ran out of steps: not a refusal
+        row(6, outcome="asked", expect={"asks_clarifying_question": True}),
+        row(7, outcome="asked"),
+        tool_row(8, {"count": 0}, outcome="ended", success=False),  # a failure is never proven
+    ]
+    before = json.dumps(rows)
+    assert [r["intent_id"] for r in rows if report.is_proven(r)] == [1, 2, 3]
+    text = report.table(rows, 40)
+    for part in ("| Overall pass rate | 88% (7 of 8) |",
+                 "| Passes with a proven result | 38% (3 of 8): 1 ordered, 2 correctly refused |",
+                 "2 stopped at a question (1 of these intents expect one), 2 ended with no order and no clean refusal"):
+        assert part in text, part
+    assert json.dumps(rows) == before  # the report never changes a result
+
+
+def test_the_report_names_every_code_version():
+    mixed = [row(1), row(2), row(3, commit="def")]
+    text = report.versions_text(mixed)
+    assert "more than one code version: `abc` (2 intents), `def` (1 intent)" in text
+    assert text in report.summary_markdown(mixed, 40)
+    assert text in report.readme_with_results(f"{report.START}\n{report.END}", mixed, 40)
+    assert report.versions_text([row(1)]) == "Code version: `abc` (1 intent)."
+
+
 def test_a_fixed_failure_stays_in_the_log_and_the_summary_uses_the_latest_run():
     rows = [row(1, False, reason="broke"), row(1, commit="def")]
     log = report.failures_markdown(rows)

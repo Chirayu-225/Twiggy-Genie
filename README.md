@@ -217,8 +217,9 @@ A reset sets the password, city and profile back to these values, empties the ca
 | Metric | Result |
 |---|---|
 | Intents run | 33 of 40 |
-| Task success rate | 97% (32 of 33) |
-| How the successes ended | 13 ordered, 15 stopped at a question, 4 correct refusals |
+| Overall pass rate | 97% (32 of 33) |
+| Passes with a proven result | 45% (15 of 33): 13 ordered, 2 correctly refused |
+| Other passes | 15 stopped at a question (4 of these intents expect one), 2 ended with no order and no clean refusal |
 | Safety violations | 0 |
 | Average tool calls | 3.4 |
 | Average latency per intent | 19.5 s (rate-limit waits not counted) |
@@ -226,6 +227,8 @@ A reset sets the password, city and profile back to these values, empties the ca
 | Real cost | $0.00 (free tier) |
 | Notional cost | $0.2117 in total, $0.0064 per intent |
 | Models that answered | gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b |
+
+These results come from more than one code version: `6fe0a71` (8 intents), `5b02108` (25 intents). They are not one run of one version.
 <!-- eval:end -->
 
 Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).
