@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, rupees } from "@/lib/api";
 import type { Cart, Suggestions } from "@/lib/types";
+import { cityWeather } from "@/lib/weather";
 
 /** Safe dishes for the time of day and the weather. "Add" uses the normal cart route, which checks the dish again. */
 export function SuggestionsPanel({ disabled, onCart }: { disabled: boolean; onCart: (cart: Cart) => void }) {
@@ -11,9 +12,21 @@ export function SuggestionsPanel({ disabled, onCart }: { disabled: boolean; onCa
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    api<Suggestions>("/api/suggestions")
-      .then(setData)
-      .catch(() => undefined); // suggestions are optional
+    let active = true;
+    async function load() {
+      const plain = await api<Suggestions>("/api/suggestions");
+      if (!active) return;
+      setData(plain);
+      const weather = await cityWeather(plain.centre);
+      if (!weather || !active) return;
+      const query = new URLSearchParams({ temperature_c: String(weather.temperature_c), condition: weather.condition });
+      const ranked = await api<Suggestions>(`/api/suggestions?${query}`);
+      if (active) setData(ranked);
+    }
+    load().catch(() => undefined); // suggestions are optional
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (!data || data.dishes.length === 0) return null;

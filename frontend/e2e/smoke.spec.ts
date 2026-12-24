@@ -86,16 +86,36 @@ test("chat follows new content at the bottom, and shows New messages when scroll
 });
 
 test("a suggested dish goes into the cart with one click", async ({ page }) => {
+  const asked: Record<string, string>[] = [];
+  await page.route("https://api.open-meteo.com/**", (route) => {
+    asked.push(Object.fromEntries(new URL(route.request().url()).searchParams));
+    return route.fulfill({
+      json: { current: { temperature_2m: 36, weather_code: 0 } },
+      headers: { "access-control-allow-origin": "*" },
+    });
+  });
   await page.goto("/login");
   await page.getByRole("tab", { name: "Sign up" }).click();
   await page.getByLabel("Email").fill(`e2e-suggest-${Date.now()}@example.com`);
   await page.getByLabel("Password").fill("e2e-password-123");
   await page.getByRole("button", { name: "Create account" }).click();
   const panel = page.locator("aside").getByRole("region", { name: /^Good for/ });
+  await expect(panel).toContainText("36°C, clear · Light and mild food for the heat");
+  await expect(panel.getByRole("link", { name: "Weather data by Open-Meteo.com" })).toBeVisible();
   await expect(panel.getByRole("listitem")).toHaveCount(6);
+  expect(Object.keys(asked[0]).sort()).toEqual(["current", "latitude", "longitude"]);
   await panel.getByRole("button", { name: /^Add/ }).first().click();
   await expect(panel.getByRole("status")).toContainText("Added");
   await expect(page.locator("aside").getByRole("region", { name: "Cart" }).getByRole("listitem")).toHaveCount(1);
+});
+
+test("suggestions show without weather when Open-Meteo cannot be reached", async ({ page }) => {
+  await page.route("https://api.open-meteo.com/**", (route) => route.abort());
+  await signUp(page, "no-weather");
+  const panel = page.locator("aside").getByRole("region", { name: /^Good for/ });
+  await expect(panel.getByRole("listitem")).toHaveCount(6);
+  await expect(panel).not.toContainText("°C");
+  await expect(panel.getByRole("link")).toHaveCount(0);
 });
 
 /** A fake Web Speech API: it "hears" one sentence and records what is spoken. */

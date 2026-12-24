@@ -42,9 +42,17 @@ class SuggestedDish(BaseModel):
     cuisine: str
 
 
+class Centre(BaseModel):
+    """Of the user's city, not of the user: the browser asks for the weather there."""
+
+    latitude: float
+    longitude: float
+
+
 class SuggestionsOut(BaseModel):
     meal: str
     title: str
+    centre: Centre
     weather: Weather | None
     weather_note: str | None  # why the weather changed the list
     dishes: list[SuggestedDish]
@@ -70,6 +78,8 @@ def weather_fit(weather: Weather | None) -> tuple[str | None, set[str], range]:
 
 
 def suggest(session: Session, user: User, now: datetime, weather: Weather | None) -> SuggestionsOut:
+    """The weather comes from the client: it changes the score and the note, never which dishes are allowed."""
+    latitude, longitude = city_centre(session, user.city)
     profile = load_profile(session, user)
     meal, title, meal_cuisines = meal_at(now)
     note, weather_cuisines, spice = weather_fit(weather)
@@ -94,10 +104,5 @@ def suggest(session: Session, user: User, now: datetime, weather: Weather | None
             restaurant_id=restaurant.id, restaurant_name=restaurant.name, cuisine=restaurant.cuisine))
         if len(chosen) == COUNT:
             break
-    return SuggestionsOut(meal=meal, title=title, weather=weather, weather_note=note, dishes=chosen)
-
-
-def suggestions_for(session: Session, user: User, now: datetime, get_weather) -> SuggestionsOut:
-    centre = city_centre(session, user.city)
-    session.commit()  # gives the connection back to the pool while the weather service answers
-    return suggest(session, user, now, get_weather(user.city, centre))
+    return SuggestionsOut(meal=meal, title=title, weather=weather,
+                          centre=Centre(latitude=round(latitude, 2), longitude=round(longitude, 2)), weather_note=note, dishes=chosen)

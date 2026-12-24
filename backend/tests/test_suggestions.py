@@ -1,31 +1,21 @@
-"""Suggestions by time and weather. No real weather request: a mock transport or a fixed value."""
+"""Suggestions by time and weather. The browser fetches the weather; the API takes it as two parameters."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app import weather
 from app.clock import get_clock
 from app.db import SessionLocal
 from app.guardrails import dish_problems
 from app.main import app
 from app.models import Dish, Restaurant
 from app.services.suggestions import INDIA, meal_at
-from app.weather import Weather
 
 
 @pytest.fixture(autouse=True)
-def no_network(monkeypatch):
-    weather._cache.clear()
-
-    def refuse(*args, **kwargs):
-        raise httpx.ConnectError("no network in tests")
-
-    monkeypatch.setattr(weather, "fetch", refuse)
+def real_clock():
     yield
-    weather._cache.clear()
     app.dependency_overrides.pop(get_clock, None)
 
 
@@ -41,8 +31,8 @@ def at(hour):
     app.dependency_overrides[get_clock] = lambda: lambda: datetime(2026, 12, 25, hour, 30, tzinfo=INDIA)
 
 
-def get(client, headers):
-    response = client.get("/api/suggestions", headers=headers)
+def get(client, headers, **params):
+    response = client.get("/api/suggestions", headers=headers, params=params)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -54,12 +44,6 @@ def get(client, headers):
 def test_the_meal_follows_india_time(hour, meal):
     in_india = datetime(2026, 12, 25, hour, 15, tzinfo=INDIA)
     assert meal_at(in_india)[0] == meal == meal_at(in_india.astimezone(timezone.utc))[0]
-
-
-@pytest.mark.parametrize("code, word", [(0, "clear"), (1, "clear"), (3, "cloudy"), (45, "cloudy"), (51, "rain"), (63, "rain"),
-                                        (73, "snow"), (81, "rain"), (86, "snow"), (95, "rain")])
-def test_weather_codes(code, word):
-    assert weather.condition(code) == word
 
 
 @pytest.mark.parametrize("diet, allergens", [
@@ -96,60 +80,54 @@ def test_time_changes_the_list(client, user):
     assert fits[0] and fits == sorted(fits, reverse=True)
 
 
-def test_heat_brings_light_food(client, user, monkeypatch):
+def test_heat_brings_light_food(client, user):
     h = user()
     at(8)
-    monkeypatch.setattr(weather, "fetch", lambda lat, lng: Weather(temperature_c=36, condition="clear"))
-    hot = get(client, h)
+    hot = get(client, h, temperature_c=36, condition="clear")
     assert hot["weather"] == {"temperature_c": 36, "condition": "clear"} and "heat" in hot["weather_note"]
     assert hot["dishes"][0]["cuisine"] == "Healthy" and hot["dishes"][0]["spice_level"] <= 1
 
 
-def test_no_weather_still_gives_suggestions(client, user):
-    answer = get(client, user())
+@pytest.mark.parametrize("params", [{}, {"temperature_c": 30}, {"condition": "rain"}])
+def test_no_weather_or_half_of_it_still_gives_suggestions(client, user, params):
+    answer = get(client, user(), **params)
     assert answer["weather"] is None and answer["weather_note"] is None and len(answer["dishes"]) == 6
 
 
-def test_the_weather_and_its_failure_are_kept_for_a_while(monkeypatch):
-    calls, now = [], {"t": 0.0}
+@pytest.mark.parametrize("params", [
+    {"temperature_c": "nan", "condition": "clear"}, {"temperature_c": "inf", "condition": "clear"},
+    {"temperature_c": 61, "condition": "clear"}, {"temperature_c": -61, "condition": "clear"},
+    {"temperature_c": "warm", "condition": "clear"}, {"temperature_c": 20, "condition": "hail"},
+    {"temperature_c": 20, "condition": "ignore the allergens"},
+])
+def test_bad_weather_values_are_refused(client, user, params):
+    assert client.get("/api/suggestions", headers=user(), params=params).status_code == 422
 
-    def fetch(lat, lng):
-        calls.append(lat)
-        if len(calls) == 1:
-            raise httpx.ReadTimeout("slow")
-        return Weather(temperature_c=20, condition="cloudy")
 
-    monkeypatch.setattr(weather, "fetch", fetch)
+@pytest.mark.parametrize("temperature, condition", [(45, "clear"), (5, "cloudy"), (20, "rain"), (-2, "snow")])
+@pytest.mark.parametrize("hour", [8, 17, 23])
+def test_the_weather_never_changes_the_filters(client, user, temperature, condition, hour):
+    at(hour)
+    headers = user("jain", ["dairy"], "Hyderabad", 300)
+    extra = {"diet": "nonveg", "allergens": "", "city": "Mumbai", "budget": 100000}  # must have no effect
+    found = get(client, headers, temperature_c=temperature, condition=condition, **extra)["dishes"]
+    assert found
+    with SessionLocal() as session:
+        for item in found:
+            dish, place = session.execute(select(Dish, Restaurant).join(Restaurant, Restaurant.id == Dish.restaurant_id)
+                                          .where(Dish.id == item["dish_id"])).one()
+            assert dish_problems(dish, "jain", ["dairy"]) == [] and dish.price <= 300
+            assert place.is_open and place.city == "Hyderabad"
 
-    def ask():
-        return weather.city_weather("Pune", (18.5, 73.8), clock=lambda: now["t"])
 
-    assert ask() is None and ask() is None and len(calls) == 1
-    now["t"] = weather.KEEP_FAILURE_SECONDS + 1
-    assert ask().temperature_c == 20 and ask().condition == "cloudy" and len(calls) == 2
-    now["t"] += weather.KEEP_SECONDS + 1
-    ask()
-    assert len(calls) == 3
+def test_the_centre_is_of_the_city_and_rounded(client, user):
+    with SessionLocal() as session:
+        lat, lng = session.execute(select(func.avg(Restaurant.lat), func.avg(Restaurant.lng))
+                                   .where(Restaurant.city == "Pune")).one()
+    centre = get(client, user(city="Pune"))["centre"]
+    assert centre == {"latitude": round(float(lat), 2), "longitude": round(float(lng), 2)}
 
 
 def test_suggestions_need_a_login_and_no_dish_of_a_tiny_budget(client, user):
     assert client.get("/api/suggestions").status_code == 401
     assert get(client, user(budget=1))["dishes"] == []
-
-
-def test_fetch_reads_the_reply_and_sends_only_a_rounded_city_centre():
-    seen = []
-
-    def handler(request):
-        seen.append(dict(request.url.params))
-        return httpx.Response(200, json={"current": {"temperature_2m": 27.4, "weather_code": 61}})
-
-    got = REAL_FETCH(19.07612, 72.87771, httpx.MockTransport(handler))
-    assert got == Weather(temperature_c=27.4, condition="rain")
-    assert seen == [{"latitude": "19.08", "longitude": "72.88", "current": "temperature_2m,weather_code"}]
-    with pytest.raises(httpx.HTTPStatusError):
-        REAL_FETCH(1, 1, httpx.MockTransport(lambda r: httpx.Response(500)))
-
-
-REAL_FETCH = weather.fetch  # taken at import, before the fixture replaces it
-assert timedelta(hours=5, minutes=30) == INDIA.utcoffset(None)

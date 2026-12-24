@@ -30,7 +30,7 @@ flowchart TB
     CHAT -->|"MCP over HTTP, user's token"| MCP
     EXT -->|"Streamable HTTP, bearer token"| MCP
     FRIEND -->|"/api/group, share token"| REST
-    REST -->|city centre| WX
+    UI -->|city centre| WX
     REST --> SVC
     MCP --> SVC
     SVC --> GUARD
@@ -45,7 +45,7 @@ flowchart TB
 | Guardrails | `backend/app/guardrails.py` |
 | Services | `backend/app/services/` |
 | MCP server | `backend/app/mcp_server.py`, `backend/app/sanitizer.py` |
-| Suggestions | `backend/app/services/suggestions.py`, `backend/app/weather.py` |
+| Suggestions | `backend/app/services/suggestions.py`, `backend/app/weather.py`, `frontend/lib/weather.ts` |
 | Group orders | `backend/app/services/groups.py`, `backend/app/routes/groups.py` |
 | Agent | `backend/app/agent/` |
 | Tables | `backend/app/models.py`, `backend/alembic/versions/` |
@@ -281,7 +281,13 @@ The LLM chain tries each Gemini model and then each Groq model. A rate limit, se
 
 `GET /api/suggestions` uses no LLM. The India time gives the meal, and the meal gives the cuisines that fit. The weather adds cuisines and a spice level. The dishes are sorted by these points and by rating. Before the sort, each dish must pass the same guardrail functions as `add_to_cart` (allergens, diet, open restaurant), be in the user's city and be within the budget. The **Add** button uses the normal cart route, which checks again.
 
-The weather comes from Open-Meteo, which needs no key. Only the city centre is sent. The timeout is 1.5 seconds for each step, and a result is kept for 15 minutes. If the service fails, the list has no weather, and the next try is 2 minutes later.
+The browser gets the weather from Open-Meteo, which needs no key. The server does not call it: the free service limits requests by IP address, and on the free host the server call failed with `HTTPStatusError`, probably because the address is shared.
+
+1. `GET /api/suggestions` returns the list and the city centre, which is the mean position of the city's restaurants, rounded to 2 decimal places.
+2. The browser asks Open-Meteo about that point only, never about the user's address or location. The timeout is 2.5 seconds, and a result is kept for 15 minutes in the browser.
+3. The browser asks `GET /api/suggestions?temperature_c=…&condition=…` again. The temperature must be from -60 to 60, and the condition `clear`, `cloudy`, `rain` or `snow`; other values get a 422.
+
+The server cannot check that the two values are true. This is safe because they change only the score and the weather note. The diet, allergen, open restaurant, city and budget filters read the database alone. If Open-Meteo fails, the list stays without weather.
 
 ## Voice
 

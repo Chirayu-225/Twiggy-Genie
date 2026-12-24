@@ -66,6 +66,7 @@ export type SuggestedDish = {
 export type Suggestions = {
   meal: string;
   title: string;
+  centre: { latitude: number; longitude: number };
   weather: { temperature_c: number; condition: "clear" | "cloudy" | "rain" | "snow" } | null;
   weather_note: string | null;
   dishes: SuggestedDish[];

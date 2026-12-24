@@ -220,7 +220,7 @@ Status as of 24 Dec 2026. **Done** means the code is there; the limits are liste
 | Live order tracking | Partial | The order card asks the server every 3 seconds. No push |
 | Hinglish | Partial | The code checks for yes, no, removals, quantities and amounts read Hinglish and have table tests. The replies depend on the model and were not tested with a real one |
 | Voice ordering | Partial | Speech input and spoken replies in browsers with the Web Speech API. Tested only with a fake speech API |
-| Suggestions by time and weather | Done | No LLM. The real weather service was not reached in the tests |
+| Suggestions by time and weather | Done | No LLM. The browser gets the weather. The real weather service was not reached in the tests |
 | Group orders with a share link | Done | Friends can add dishes, not remove them |
 
 ## How to try the new features
@@ -230,7 +230,7 @@ Log in with a [test login](#test-logins). On a phone, the cart, the suggestions 
 | Feature | Steps |
 |---|---|
 | Second yes above the budget | Set a small budget in **Profile**, for example 200. Ask for a dish that costs more, then say "yes" to the preview. Genie must ask a second time before it orders |
-| Suggestions | Open the chat. The panel under the cart shows up to 6 dishes for the time of day in India, and the weather of the city if Open-Meteo answers. **Add** puts a dish into the cart |
+| Suggestions | Open the chat. The panel under the cart shows up to 6 dishes for the time of day in India, and the weather of the city if Open-Meteo answers your browser. **Add** puts a dish into the cart |
 | Voice | Use Chrome or Edge. Select **Speak**, allow the microphone and talk. The words appear in the message box. Check them, then select **Send**. **Spoken replies** reads the answers aloud |
 | Hinglish | Try "do masala dosa add karo", "ek kar do", "dosa hata do", then "nahi" and "haan, order kar do" at a preview |
 | Group order | Add a dish, then select **Make a share link** and open the link in a private window. Enter a name and add a dish. The cart of the host shows who added it within 5 seconds |
@@ -315,6 +315,7 @@ The script waits at a per-minute limit. When every model refuses with a rate lim
 
 - Speech recognition comes from the browser. Chrome can send the audio to a Google service. Firefox has no speech input, so the button is hidden there.
 - Suggestions sort by fixed rules: cuisine and spice level against the time and the weather. They do not learn from past orders.
+- Your browser asks Open-Meteo for the weather of the city centre. Open-Meteo therefore sees your IP address, but the app sends it no address or location of yours. An ad blocker can stop the request, and then there is no weather.
 - A dish from the suggestions can be from another restaurant than the cart. Then the cart refuses it.
 - Anyone with the share link can add dishes for 2 hours, until the host closes it, makes a new one or orders. The limits are 30 items and 120 requests per minute for each link.
 - A friend cannot remove a dish. The host can.
@@ -358,7 +359,7 @@ The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTER
 
 | Route | Who | What it does |
 |---|---|---|
-| `GET /api/suggestions` | user token | Up to 6 safe dishes, the meal, and the weather or `null` |
+| `GET /api/suggestions` | user token | Up to 6 safe dishes, the meal, the city centre, and the weather or `null`. Optional `temperature_c` and `condition` change the order and the weather note only |
 | `POST /api/group-order` | host, user token | Makes a share token. Needs a cart. Closes an older link |
 | `GET`, `DELETE /api/group-order` | host, user token | Shows if a link is open, or closes it |
 | `GET /api/group` | friend, header `X-Group-Token` | The cart with names, and the dishes that can be added |
@@ -446,3 +447,4 @@ A free service stops after 15 minutes with no traffic, and the next visitor wait
 | 22 Dec 2026 | Claude (Opus 5.6) | Fixed a safety gap that the documents listed as a known limit; the author asked for the fix and set the rules: the Genie loop placed an order after any new message, also after "no". Wrote `is_clear_yes` in `checks.py` (an allow list, so unknown words are refused), used it in `loop.py` for the first and the second confirmation, and wrote table tests and chat tests with a scripted fake LLM. The 12 new chat test cases fail on the old loop. Ran the full backend suite on a temporary local Postgres: 618 passed, 1 skipped (the live LLM test). Claude chose the phrase list itself; it still needs a check by a Hindi speaker. No real LLM was called, so how real models react to the refusal is not known. The MCP server was not changed. |
 | 22 Dec 2026 | Claude (Opus 5.6) | Fixed a bug that the author found on the live app: "yes but remove the raita" removed the only dish in the cart, a biryani. Cause: the loop sent each removal to the server without a check of the user's words, and the server sees only a dish id. The refusal text of the previous fix, also written by Claude, told the model to change the cart and probably made this more likely; the live transcript was not read, so that part is not proven. Wrote `removals.py`, used it in `loop.py`, corrected that refusal text, and wrote table tests and chat tests with a scripted fake LLM. 15 of the new chat test cases fail on the old loop. A first version needed 17 seconds for a very long message; a limit of 60 words fixed it. Ran the full backend suite on a temporary local Postgres: 863 passed, 1 skipped (the live LLM test). Claude chose the Hindi and Hinglish words; they still need a check by a Hindi speaker. No real LLM was called. The MCP server was not changed. |
 | 24 Dec 2026 | Claude (Opus 5.6) | The author wrote the task list and ran the eval (40 intents). Claude wrote the code, tests and documents for it, each feature on its own branch: the eval stops when every model is rate limited; a second confirmation above the profile budget in the service layer; one more try for the last model after an empty reply; suggestions by time and weather with fixed rules; voice input and spoken replies; group orders with a share link and migration `0005`. Tried about 200 Hinglish messages against the code checks and found two unsafe readings: "ek aur" (one more) allowed a lower quantity, and "biryani theek hai, paneer hata do" allowed the removal of the biryani. Fixed both, added missing spellings and amounts in words, and wrote table tests and 5 Hinglish intents that have not been run. Ran every CI command and 6 browser tests on a local Postgres 16 with a scripted fake LLM, a fake speech API and no weather service. Not tested by Claude: real models, a real microphone, the real Open-Meteo reply, and the live app. The Hindi and Hinglish words still need a check by a Hindi speaker. |
+| 24 Dec 2026 | Claude (Sonnet 5.6) | The author reported that the server's call to Open-Meteo failed on Render with `HTTPStatusError` and asked for the call to move to the browser. Claude wrote the code, tests and document changes: the API returns the city centre, the browser asks Open-Meteo, and two validated parameters change only the ranking and the weather note. The rate limit on a shared address is the probable cause, not a proven one. Claude also added the tab icon from SVG content that the author supplied. Ran every CI command and 7 browser tests on a local Postgres 16, with a mocked Open-Meteo reply. The real Open-Meteo reply was not tested by Claude. |
