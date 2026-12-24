@@ -24,6 +24,20 @@ def test_limits_that_nobody_gave_are_removed(said, args, removed):
     assert gone == removed and kept == {k: v for k, v in args.items() if k not in removed}
 
 
+@pytest.mark.parametrize("said, value", [
+    ("teen sau ke andar kuch do", 300), ("do sau tak", 200), ("dhai sau se kam", 250), ("dedh sau ka", 150), ("ek hazaar tak", 1000),
+    ("तीन सौ के अंदर", 300), ("डेढ़ सौ", 150), ("300 ke andar", 300),
+])
+def test_a_hindi_amount_in_words_is_a_limit_of_the_user(said, value):
+    assert drop_unstated_limits("search_restaurants", {"max_price": value}, [said], 500)[1] == {}
+    assert drop_unstated_limits("search_restaurants", {"max_price": value - 1}, [said], 500)[1] == {"max_price": value - 1}
+
+
+def test_half_an_hour_in_hinglish_is_30_minutes():
+    assert drop_unstated_limits("search_restaurants", {"max_eta": 30}, ["aadhe ghante mein chahiye"], 500)[1] == {}
+    assert drop_unstated_limits("search_restaurants", {"max_eta": 30}, ["do dosa chahiye"], 500)[1] == {"max_eta": 30}
+
+
 def test_a_limit_from_an_earlier_message_still_counts_and_other_tools_are_left_alone():
     assert drop_unstated_limits("get_menu", {"max_price": 200}, ["keep it under 200", "dosa"], 500)[1] == {}
     assert drop_unstated_limits("add_to_cart", {"dish_id": "D1", "max_price": 1}, ["x"], 500)[1] == {}

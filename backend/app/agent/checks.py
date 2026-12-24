@@ -23,8 +23,20 @@ NO_EFFECT = {"min_rating": lambda v: v <= 0, "max_price_band": lambda v: v >= 4,
 NUMBERED = {"max_price", "max_eta"}  # an exact number in the user's words is enough
 
 
+_UNITS = {"ek": 1, "dedh": 1.5, "do": 2, "dhai": 2.5, "teen": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5, "chhe": 6,
+          "saat": 7, "aath": 8, "nau": 9, "एक": 1, "डेढ": 1.5, "दो": 2, "ढाई": 2.5, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5,
+          "छह": 6, "सात": 7, "आठ": 8, "नौ": 9}
+_SCALES = {"sau": 100, "सौ": 100, "hazaar": 1000, "hazar": 1000, "hajar": 1000, "हजार": 1000}
+_SPOKEN = re.compile(rf"(?<!\w)({'|'.join(_UNITS)})\s+({'|'.join(_SCALES)})(?!\w)")
+_HALF_HOUR = re.compile(r"\b(?:aadha|adha|aadhe|half an)\s+(?:ghanta|ghante|hour)\b|आधा घंटा|आधे घंटे")
+
+
 def numbers(text: str) -> set[int]:
-    return {int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", text)}
+    """Numbers in digits, and Hindi amounts in words: "teen sau" (300), "dhai sau" (250), "aadha ghanta" (30 minutes)."""
+    found = {int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", text)}
+    said = unicodedata.normalize("NFKC", text).replace("\u093c", "").lower()
+    found |= {int(_UNITS[unit] * _SCALES[scale]) for unit, scale in _SPOKEN.findall(said)}
+    return found | ({30} if _HALF_HOUR.search(said) else set())
 
 
 def drop_unstated_limits(tool: str, args: dict[str, Any], user_texts: Iterable[str],
@@ -136,15 +148,17 @@ def invented_prices(reply: str, tool_results: Iterable[Any], user_texts: Iterabl
 _YES = """yes|yeah|yep|yup|y|sure|confirm|confirmed|i agree|agreed|absolutely|definitely|certainly|of course|proceed
 go ahead|go for it|do it|place it|place order|place the order|place my order|place this order|order it|order this|order now
 haan|haa|han|haanji|hanji|ha ji|ji ha|bilkul|zaroor|zarur|jaroor|kar do|kardo|karo|kar dijiye|kar dijie|kar dena
+hn|hnji|hanjii|kar de|karde|kar dein|kr do|krdo|kr de|krde|bhejo|bhej do|mangwa lo|manga lo|mangao|mangwao|manzoor|manjoor
 laga do|mangwa do|manga do
-हाँ|हां|यस|कन्फर्म|बिल्कुल|बिलकुल|ज़रूर|कर दो|करदो|करो|कर दीजिए|कर दीजिये|लगा दो|मंगवा दो|मँगवा दो"""
+हाँ|हां|यस|कन्फर्म|बिल्कुल|बिलकुल|ज़रूर|कर दो|करदो|करो|कर दीजिए|कर दीजिये|लगा दो|मंगवा दो|मँगवा दो|कर दे|भेजो|भेज दो|मंगा लो|मंगवा लो|मंजूर"""
 # These may stand next to a yes, but are not one. "ok", "fine", "theek hai" and "ha" can also mean only
 # "I have read it", and "ok thanks" often ends a chat, so alone they are not enough to spend money.
 _WITH_YES = """ok|okay|okey|k|alright|fine|good|great|perfect|cool|nice|correct|looks good|all good|really|please|pls|plz
 thanks|thank you|thx|now|i|i do|i am|im|it|its|it is|this|that|thats|the|my|order|the order|for|total|amount|high total
 sir|bro|bhai|bhaiya|yaar|genie|ji|ha|theek hai|thik hai|theek|thik|sahi|sahi hai|accha|acha|achha|chalega|pakka|ab|abhi
 isko|ise|ye|yeh|shukriya|dhanyavaad
-जी|हा|ओके|ठीक है|ठीक|सही है|अच्छा|प्लीज़|ऑर्डर|आर्डर|भाई|यह|ये|इसे|इसको|अभी|अब|धन्यवाद|शुक्रिया"""
+place|book|done|final|chalo|hai|h|isse|isi ko|yahi|yahi chahiye|ka|ke liye|main|mai|mujhe|karta hoon|karta hu|karti hoon|karti hu
+जी|हा|ओके|ठीक है|ठीक|सही है|अच्छा|प्लीज़|ऑर्डर|आर्डर|भाई|यह|ये|इसे|इसको|अभी|अब|धन्यवाद|शुक्रिया|चलो|है|यही|यही चाहिए|मैं|मुझे|करता हूँ|करती हूँ|का"""
 _PLAIN_MARKS = set(".,!;:-–—…।~*\"“”()")  # "?" and "/" are not here, so a question or "yes/no" fails
 _HAPPY_EMOJI = set("👍👌✅✔🙏🙂😊😀😃😄😁😋🎉❤")
 _CURRENCY = {"₹", "rs", "inr", "rupees", "rupee", "रुपये", "रुपए"}

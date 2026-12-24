@@ -28,8 +28,11 @@ MENU = sorted({base_name(d["name"]) for d in
     "hata do", "isko hata do", "biryani hata do", "veg biryani hatao", "biryani ko hata do", "biryani nikal do", "biryani nahi chahiye",
     "sab hata do", "sab kuch hata do", "cart khali karo", "cart se biryani hata do", "haan par biryani hata do", "biryani wala hata do",
     "biryani cancel kar do", "biryani ki jagah dosa", "biryani ko dosa se badal do",
+    "biryani hta do", "biryani hatwa do", "biryani hatado yaar", "biryani ko cart se nikal do", "biryani nhi chahiye",
+    "mujhe biryani nahi chahiye", "biryani mat bhejna", "biryani hata sakte ho kya?", "biryani cancel karo", "poora cart saaf kar do",
+    "biryani ke badle dal makhani", "biryani hata ke idli daal do", "biryani badal ke kuch kam spicy do", "haan lekin biryani hata do",
     # Hindi
-    "इसे हटा दो", "हटा दो", "बिरयानी हटा दो", "वेज दम बिरयानी हटाओ", "बिरयानी नहीं चाहिए", "सब हटा दो", "कार्ट खाली करो",
+    "बिरयानी मत भेजो", "कार्ट साफ कर दो", "बिरयानी की जगह डोसा", "इसे हटा दो", "हटा दो", "बिरयानी हटा दो", "वेज दम बिरयानी हटाओ", "बिरयानी नहीं चाहिए", "सब हटा दो", "कार्ट खाली करो",
     "कार्ट से बिरयानी हटा दीजिए", "हाँ, लेकिन बिरयानी हटा दो",
 ])
 def test_a_clear_request_for_the_only_dish(message):
@@ -43,10 +46,14 @@ def test_a_clear_request_for_the_only_dish(message):
     "the raita, remove it", "swap the raita for a coke", "add a dosa and remove the raita", "remove the extra charges",
     "raita hata do", "haan par raita hata do", "raita nahi chahiye", "biryani se raita hata do", "raita ki jagah coke",
     "रायता हटा दो", "हाँ, लेकिन रायता हटा दो", "रायता नहीं चाहिए",
+    "haan lekin raita nikal do", "raita nhi chahiye", "raita mat dalna", "raita ke badle coke", "raita hata ke coke daal do",
     # no request to remove
+    "ek aur", "haan ek aur kar do", "do aur bhejo", "biryani theek hai", "nahi", "haan", "biryani kam karo", "kam teekha kar do",
     "yes", "no", "ok", "biryani", "make it two", "add one more biryani", "what is in my cart?", "is the biryani spicy?",
     "order a dosa", "change the address", "change the quantity", "how do I remove a dish?", "make it one", "reduce the biryani",
     # the opposite, or not sure
+    "biryani mat hatana", "nahi biryani mat hatao", "biryani rehne do", "biryani rakho", "biryani hata du kya?", "biryani ya dosa hata do",
+    "बिरयानी रहने दो", "बिरयानी हटा दूँ क्या?",
     "don't remove the biryani", "do not remove it", "keep the biryani", "biryani mat hatao", "बिरयानी मत हटाओ", "should I remove it?",
     "what if I remove the biryani?", "remove the biryani or the dosa", "cancel my order", "remove everything except the biryani", "",
 ])
@@ -64,6 +71,10 @@ def test_not_clear_so_nothing_goes(message):
     ("remove everything except the paneer", {0, 1, 2}), ("sab hata do paneer chhod ke", {0, 1, 2}), ("keep only the paneer", {0, 1, 2}),
     ("remove everything except the raita", set()), ("remove the dosas except the masala dosa", set()),
     ("swap the paneer for something less spicy", {3}), ("instead of the paneer give me idli", {3}),
+    ("biryani theek hai, paneer hata do", {3}), ("the biryani is good, remove the paneer", {3}), ("dono dosa hata do", {1, 2}),
+    ("saare dosa hata do", {1, 2}), ("biryani aur paneer dono hata do", {0, 3}), ("sirf paneer rakho", {0, 1, 2}),
+    ("paneer rehne do, biryani hata do", {0}), ("wo wala hata do", set()), ("biryani ya paneer hata do", set()),
+    ("biryani rakho paneer hatao", set()), ("paneer ki jagah idli de do", {3}),
     ("remove paneer add idli", set()),  # two commands with nothing between them
 ])
 def test_more_dishes_in_the_cart(message, expected):
@@ -102,6 +113,10 @@ def test_a_swap_can_finish_one_message_later(message, expected):
     ("make it one", ONE, {0}), ("only one biryani", ONE, {0}), ("reduce the biryani", ONE, {0}), ("change it to 1", ONE, {0}),
     ("biryani ek kar do", ONE, {0}), ("biryani kam karo", ONE, {0}), ("make it two", ONE, {0}), ("remove one biryani", ONE, {0}),
     ("बिरयानी एक कर दो", ONE, {0}), ("make the paneer 1", FOUR, {3}), ("paneer do kar do", FOUR, {3}),
+    ("ek kar do", ONE, {0}), ("do kar do", ONE, {0}), ("biryani 2 kr do", FOUR, {0}), ("biryani sirf ek", FOUR, {0}), ("ek plate kam", ONE, {0}),
+    ("ek kam kar do", ONE, {0}), ("biryani thodi kam karo", ONE, {0}), ("biryani ki quantity ek karo", FOUR, {0}),
+    ("ek aur", ONE, set()), ("haan ek aur kar do", ONE, set()), ("aur ek", ONE, set()), ("ek aur biryani", ONE, set()), ("एक और", ONE, set()),
+    ("one more please", ONE, set()), ("ek biryani badha do", ONE, set()), ("raita ek kar do", ONE, set()), ("kam teekha kar do", ONE, set()),
     ("make the raita one", ONE, set()), ("reduce the raita", ONE, set()), ("less spicy please", ONE, set()), ("make it one", FOUR, set()),
     ("add one more biryani", ONE, set()), ("yes", ONE, set()), ("don't reduce it", ONE, set()),
 ])

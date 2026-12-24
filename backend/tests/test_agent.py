@@ -272,7 +272,8 @@ def test_extra_confirm_in_the_first_yes_is_refused(http, user):
     assert results(chat(http, h, "yes, really", cid)) == [("place_order", None)]
 
 
-@pytest.mark.parametrize("reply", ["no", "is it spicy?", "make it two", "yes but remove the raita", "ok thanks", "haan par ek aur"])
+@pytest.mark.parametrize("reply", ["no", "is it spicy?", "make it two", "yes but remove the raita", "ok thanks", "haan par ek aur",
+                                   "nahi, rehne do", "haan do kar do", "haan lekin dosa hata do"])
 def test_place_order_needs_a_clear_yes_then_a_later_yes_works(http, user, reply):
     """The model tries to order after a reply that does not agree. The loop refuses; the preview stays valid."""
     h = user()

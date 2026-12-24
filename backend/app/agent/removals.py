@@ -40,6 +40,7 @@ _NOT = "not|dont|do not|does not|doesnt|didnt|never|mat|nahi|nahin|nai|nhi|न�
 _WANT = "want|need|chahiye|chahie|chaiye|चाहिए|चाहिये"
 _SWAP = "swap|replace|change|exchange|switch|substitute|badal|badlo|badalo|बदल|बदलो"
 _REST = r"([^|]*?)"  # words inside one clause
+_ONE_TO_FIVE = "one|two|three|four|five|another|ek|do|teen|char|chaar|paanch|panch|एक|दो|तीन|चार|पाँच|पांच"
 
 # Applied in this order. Markers are upper case, and the text is lower case, so they cannot collide.
 _RULES: list[tuple[re.Pattern[str], str]] = [(re.compile(p), r) for p, r in [
@@ -48,13 +49,18 @@ _RULES: list[tuple[re.Pattern[str], str]] = [(re.compile(p), r) for p, r in [
     (r"(?<= )(everything|all) but(?! (?:keep|leave) )(?= )", r"\1 EXCEPT"),
     (_any("except for|except|other than|apart from|besides|chhod ke|chhod kar|chhodkar|chhodke|chod ke|chod kar|chodkar"
           "|ke alawa|ke siva|ke sivay|छोड कर|छोडकर|छोड के|के अलावा|के सिवा|के सिवाय"), "EXCEPT"),
+    (_any("do kar do|do kardo|do kr do|do krdo|do kar de|दो कर दो|दो करदो"), "2"),  # "make it two": the first "do" is a number
+    (rf"(?<= )(?:\d+|{_ONE_TO_FIVE}) (?:aur|more|extra|और)(?= )", "ADD"),  # "ek aur": one more, not "one and"
+    (rf"(?<= )(?:aur|और) (?:\d+|{_ONE_TO_FIVE})(?= (?:kar|kr|bhej|bhejo|de|do|please|\|)| *$)", "ADD"),
+    (rf"{_REST} {_any('badal ke|badal kar|badalkar|hata ke|hata kar|hatakar|hatake|nikal ke|nikal kar|बदल के|बदल कर|हटा के|हटा कर|हटाकर')}([^|]*)",
+     r" SWAP \1 | ADD \2 "),
+    (rf"(?<= )(?:mat|मत) {_any('bhejo|bhejna|bhej|dena|do|lao|laana|lana|daalo|dalo|daalna|dalna|भेजो|भेजना|देना|दो|लाओ|लाना|डालो|डालना')}", "REMOVE"),
     (_any("and|aur|or else|but|lekin|magar|par|then|phir|also|plus|और|लेकिन|मगर|पर|फिर"), "|"),
-    (_any("do kar do|do kardo|दो कर दो|दो करदो"), "2"),  # "make it two": here the first "do" is a number
-    (_any("leave out|take out|get rid of|hata|hatao|hatado|hatana|hataiye|hata dena|nikal|nikalo|nikaal|nikaalo|nikaldo"
+    (_any("leave out|take out|get rid of|hata|hatao|hatado|hta|htao|htado|hatwa|hatwao|hatana|hataiye|hata dena|nikal|nikalo|nikaal|nikaalo|nikaldo"
           "|remove|removing|delete|deleting|drop|discard|skip|cancel|without|minus|bina|हटा|हटाओ|हटाइए|हटाइये|हटाना|हटादो"
           "|निकाल|निकालो|निकालिए|रिमूव|डिलीट|कैंसल|कैंसिल|बिना"), "REMOVE"),
     (rf"(?<= )take {_REST} (?:out|off|away)(?= )", r"REMOVE \1"),
-    (_any("clear|clearing|empty|emptying|khali|khaali|reset|start over|start fresh|start again|खाली"), "REMOVE ALL"),
+    (_any("clear|clearing|empty|emptying|khali|khaali|saaf|saf|reset|start over|start fresh|start again|खाली|साफ"), "REMOVE ALL"),
     (rf"{_any(_NOT + '|no longer')} (?:(?:really|actually) )?{_any(_WANT)} (?:you )?to(?= )", "NOT"),
     (rf"{_any(_NOT + '|no longer')} (?:(?:really|actually) )?{_any(_WANT)}", "REMOVE"),
     (rf"{_any(_WANT)} (?:(?:you|me) )?to(?= )|(?<= )like (?:(?:you|me) )?to(?= )", ""),
@@ -81,7 +87,7 @@ a an the my this that these those it its them one ones i im id u you your me we 
 no nope nah oh hey hi well actually sorry just only too to of so anymore any more longer make set qty quantity
 dish item plate piece portion serving cart basket order wala wali wale vala vali vale ka ki ke ko hai hain ho mujhe mera
 meri mere us use usko usse uska un unko inko in is wo woh vo bhi de den dena do dun doon du dijiye dijie diya jaye aap main
-mai zara jara na sirf bas karo kar karna karke lo please should shall kya
+mai zara jara na sirf bas karo kar karna karke lo please should shall kya sakte sakta sakti thoda thodi thode bhejo bhej
 को का की के है हैं हो मुझे मेरा मेरी मेरे उसे उसको इस उस इन उन वह वो भी दो दे देना दीजिए दीजिये दूँ दूं वाला वाली वाले जरा ना न मैं
 कर करो करना सिर्फ बस कार्ट आप क्या प्लेट एक लो""").split())) - _MARKERS
 
@@ -98,8 +104,9 @@ murg:chicken murgh:chicken चिकन:chicken मुर्ग:chicken machli:f
 MAX_WORDS = 60  # a longer text is not a clear request, and the patterns would be slow on it
 _ALTERNATIVE = re.compile(r" (?:or|ya|या) ")
 _ONLY = re.compile(r" (?:only|just|sirf|bas|सिर्फ|बस) ")
+_FINE = re.compile(r" (?:fine|good|ok|okay|theek|thik|sahi|accha|acha|achha|ठीक|सही|अच्छा) ")
 _BOTH = re.compile(r" (?:both|dono|दोनों) ")
-_SHOULD_I = re.compile(r" (?:should i|shall i|kya main|kya mai|क्या मैं) ")  # from the user: a question, not a request
+_SHOULD_I = re.compile(r" (?:should i|shall i|kya main|kya mai|क्या मैं|du kya|dun kya|doon kya|दूँ क्या|दूं क्या) ")  # from the user: a question, not a request
 _ORDER = re.compile(r" (?:order|ऑर्डर|आर्डर) ")  # "cancel the order" can mean an order that was placed
 _CHANGE_QTY = re.compile(r" (?:make|making|set|update|updating) ")
 _REFUSAL = re.compile(r" (?:no|nope|nah|nahi|nahin|wait|stop|ruko|leave|never|नहीं|रुको) ")
@@ -154,7 +161,9 @@ def _inherit(clauses: list[Clause], default: str | None) -> None:
     "remove the dosa and the vada", "dosa aur vada hata do"."""
     commands = [c.kind for c in clauses]
     for i, clause in enumerate(clauses):
-        if clause.kind is None:
+        if clause.kind is None and clause.named and _FINE.search(clause.raw):
+            clause.kind = "KEEP"  # "biryani theek hai, paneer hata do"
+        elif clause.kind is None:
             before = next((k for k in reversed(commands[:i]) if k), None)
             clause.kind = before or next((k for k in commands[i:] if k), None) or default
 
