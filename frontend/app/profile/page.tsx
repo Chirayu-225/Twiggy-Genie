@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { AppHeader } from "@/components/AppHeader";
 import { useRequireLogin } from "@/components/useAuth";
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { ALLERGENS, CITIES, DIETS, type Profile } from "@/lib/types";
 
 export default function ProfilePage() {
@@ -27,7 +28,7 @@ export default function ProfilePage() {
       setProfile(await api<Profile>("/api/profile", { method: "PUT", json: { ...profile, address: profile.address?.trim() || null } }));
       setStatus({ ok: true, text: "Saved." });
     } catch (err) {
-      setStatus({ ok: false, text: err instanceof ApiError ? err.message : "Could not save." });
+      setStatus({ ok: false, text: errorText(err, "Could not save. Check your city and other details.") });
     } finally {
       setSaving(false);
     }

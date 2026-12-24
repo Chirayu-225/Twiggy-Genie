@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ApiError, rupees } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { groupApi, tokenFromHash, whoAdded } from "@/lib/group";
 import { ALLERGENS, type GroupView } from "@/lib/types";
 
@@ -29,7 +30,7 @@ export function FriendScreen() {
         .then((v) => !stopped && setView(v))
         .catch((e) => {
           if (!stopped && e instanceof ApiError && e.status === 404) {
-            setEnded(e.message);
+            setEnded(errorText(e, "This link does not work."));
             window.clearInterval(timer);
           }
         });
@@ -61,8 +62,8 @@ export function FriendScreen() {
       setView(await groupApi(token, { dish_id: dishId, qty: 1, name, allergens }));
       setNote({ ok: true, text: `Added ${dishName}.` });
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) setEnded(e.message);
-      setNote({ ok: false, text: e instanceof ApiError ? e.message : "Could not reach the server. Try again." });
+      if (e instanceof ApiError && e.status === 404) setEnded(errorText(e, "This link does not work."));
+      setNote({ ok: false, text: errorText(e, "Could not add the dish.") });
     } finally {
       setBusy(false);
     }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, ApiError, rupees } from "@/lib/api";
+import { api, rupees } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { whoAdded } from "@/lib/group";
 import type { Order, OrderStatus } from "@/lib/types";
 
@@ -40,7 +41,7 @@ export function OrderCard({ order, onChange }: { order: Order; onChange: (order:
     try {
       onChange(await api<Order>(`/api/orders/${order.id}/cancel`, { method: "POST" }));
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Could not cancel the order.");
+      setError(errorText(e, "Could not cancel the order."));
     } finally {
       setCancelling(false);
     }

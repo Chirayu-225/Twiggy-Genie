@@ -95,7 +95,6 @@ describe("chatReducer", () => {
     const conflict = chatReducer(chatReducer(initialChatState, { type: "send", text: "hi" }), {
       type: "failed",
       code: "CONVERSATION_BUSY",
-      message: "x",
     });
     expect(conflict.streaming).toBe(false);
     expect(conflict.messages[1].error).toMatch(/still answering/);

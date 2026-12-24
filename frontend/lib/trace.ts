@@ -1,6 +1,7 @@
 /**
- * What the chat's tool trace says for a step that was not done. The trace never shows an error code or
- * the error text: both are written for the model. A "stop" is a safety or order rule that did its job.
+ * The one mapping from an error code to words for the user, for the tool trace and every other error
+ * in the UI. No screen shows an error code or the error text: the server writes both for programs and
+ * for the model. A "stop" is a safety or order rule that did its job.
  */
 
 export type TraceNote = { text: string; stop: boolean };
@@ -43,15 +44,30 @@ const NOTES: Record<string, TraceNote> = {
   ORDER_NOT_FOUND: problem("That order was not found"),
   UNKNOWN_CITY: problem("No restaurants in that city"),
   STOPPED: problem("Stopped"),
+  // group orders
+  GROUP_LINK_INVALID: problem("This link is not valid any more. Ask your friend for a new one."),
+  GROUP_RATE_LIMIT: stop("Too many requests with this link. Wait a minute."),
+  GROUP_ITEM_LIMIT: stop("The limit of dishes for this link was reached"),
+  GROUP_CART_EMPTY: problem("The cart is empty now. Your friend must add the first dish."),
+  INVALID_NAME: problem("Use a short name: letters, digits or spaces"),
+  INVALID_QTY: problem("That quantity is not possible"),
+  // chat
+  LLM_UNAVAILABLE: problem("The AI models are busy. Try again in a minute."),
+  CONVERSATION_BUSY: problem("This chat is still answering your last message. Wait for it to finish."),
+  CONVERSATION_NOT_FOUND: problem("That chat was not found"),
+  AGENT_ERROR: problem("Something went wrong. Please try again."),
+  NETWORK: problem("Could not reach the server. Check your connection and try again."),
+  UNAUTHORIZED: problem("Please log in again."),
 };
 
 /** Both codes cover two limits, so the total in the text says which one to name. */
 const SECOND_YES = new Set(["EXTRA_CONFIRMATION_REQUIRED", "LOOP_SECOND_CONFIRMATION_REQUIRED"]);
 const EXTRA_THRESHOLD = 2000;
 
-export function traceNote(code: string | null | undefined, summary = ""): TraceNote {
+/** The note for a known code, or null. `text` is the server's text: read for the total, never shown. */
+export function knownNote(code: string | null | undefined, text = ""): TraceNote | null {
   if (code && SECOND_YES.has(code)) {
-    const total = /total ₹(\d+)/i.exec(summary);
+    const total = /total ₹(\d+)/i.exec(text);
     if (!total) return stop("Waiting for your second confirmation");
     return stop(
       Number(total[1]) > EXTRA_THRESHOLD
@@ -59,5 +75,9 @@ export function traceNote(code: string | null | undefined, summary = ""): TraceN
         : "Beyond your budget: waiting for your confirmation",
     );
   }
-  return code && Object.hasOwn(NOTES, code) ? NOTES[code] : UNKNOWN;
+  return code && Object.hasOwn(NOTES, code) ? NOTES[code] : null;
+}
+
+export function traceNote(code: string | null | undefined, summary = ""): TraceNote {
+  return knownNote(code, summary) ?? UNKNOWN;
 }

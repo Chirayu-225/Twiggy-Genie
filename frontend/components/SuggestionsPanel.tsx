@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, ApiError, rupees } from "@/lib/api";
+import { api, rupees } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import type { Cart, Suggestions } from "@/lib/types";
 import { cityWeather } from "@/lib/weather";
 
@@ -38,7 +39,7 @@ export function SuggestionsPanel({ disabled, onCart }: { disabled: boolean; onCa
       onCart(await api<Cart>("/api/cart/items", { method: "POST", json: { dish_id: dishId, qty: 1 } }));
       setNote({ ok: true, text: `Added ${name}.` });
     } catch (e) {
-      setNote({ ok: false, text: e instanceof ApiError ? e.message : "Could not add the dish." });
+      setNote({ ok: false, text: errorText(e, "Could not add the dish.") });
     } finally {
       setBusy(false);
     }

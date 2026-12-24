@@ -1,3 +1,4 @@
+import { knownNote } from "./trace";
 import type { Cart, CartLine, ChatEvent, HistoryMessage, Order, Preview } from "./types";
 
 export type ToolTrace = {
@@ -32,7 +33,7 @@ export type ChatState = {
 export type ChatAction =
   | { type: "send"; text: string }
   | { type: "event"; event: ChatEvent }
-  | { type: "failed"; code: string; message: string }
+  | { type: "failed"; code: string }
   | { type: "stopped" }
   | { type: "ended" }
   | { type: "cart_loaded"; cart: Cart }
@@ -70,15 +71,8 @@ export function toolLabel(name: string): string {
   return TOOL_LABELS[name] ?? name.replaceAll("_", " ");
 }
 
-const ERROR_TEXT: Record<string, string> = {
-  LLM_UNAVAILABLE: "The AI models are busy. Try again in a minute.",
-  CONVERSATION_BUSY: "This chat is still answering your last message. Wait for it to finish.",
-  AGENT_ERROR: "Something went wrong. Please try again.",
-  NETWORK: "Could not reach the server. Check your connection and try again.",
-};
-
-export function friendlyError(code: string, message: string): string {
-  return ERROR_TEXT[code] ?? message;
+export function friendlyError(code: string): string {
+  return knownNote(code)?.text ?? "Something went wrong. Please try again.";
 }
 
 /** True when the cart holds exactly the preview's dishes and quantities. */
@@ -144,7 +138,7 @@ function applyEvent(state: ChatState, event: ChatEvent): ChatState {
       return { ...next, streaming: false, model: event.data.usage?.model ?? state.model };
     }
     case "error":
-      return updateLastAssistant(state, (m) => ({ ...m, error: friendlyError(event.data.code, event.data.message) }));
+      return updateLastAssistant(state, (m) => ({ ...m, error: friendlyError(event.data.code) }));
     default:
       return state;
   }
@@ -168,7 +162,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const next = updateLastAssistant(state, (m) => ({
         ...m,
         streaming: false,
-        error: friendlyError(action.code, action.message),
+        error: friendlyError(action.code),
         tools: m.tools.map((t) => (t.status === "running" ? { ...t, status: "error", code: action.code } : t)),
       }));
       return { ...next, streaming: false };

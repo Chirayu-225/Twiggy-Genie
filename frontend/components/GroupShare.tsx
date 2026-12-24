@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { shareUrl } from "@/lib/group";
 import type { Cart } from "@/lib/types";
 
@@ -43,7 +44,7 @@ export function useGroupOrder(onCart: (cart: Cart) => void, lastOrderId: number 
     try {
       await work();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "That did not work. Try again.");
+      setError(errorText(e, "That did not work. Try again."));
     }
   };
   const create = () =>

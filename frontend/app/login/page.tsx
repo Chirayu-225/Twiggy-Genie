@@ -2,17 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { api, ApiError, tokenStore } from "@/lib/api";
+import { api, tokenStore } from "@/lib/api";
+import { loginErrorText } from "@/lib/errors";
 
 type Mode = "login" | "signup";
-
-function message(error: unknown, mode: Mode): string {
-  if (!(error instanceof ApiError)) return "Could not reach the server. Try again.";
-  if (error.status === 401) return "Wrong email or password.";
-  if (error.status === 409) return "That email is already registered. Log in instead.";
-  if (error.status === 422) return mode === "signup" ? `Check your details: ${error.message}` : "Enter a valid email and password.";
-  return error.message;
-}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -35,7 +28,7 @@ export default function LoginPage() {
       tokenStore.set(token);
       router.replace("/chat");
     } catch (err) {
-      setError(message(err, mode));
+      setError(loginErrorText(err, mode));
       setBusy(false);
     }
   }

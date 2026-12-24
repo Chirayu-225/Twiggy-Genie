@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, ApiError, goToLogin, tokenStore } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { streamChat } from "@/lib/chat";
 import { chatReducer, historyToMessages, initialChatState } from "@/lib/chatState";
 import { decideScroll, distanceFromBottom } from "@/lib/scroll";
@@ -136,8 +137,8 @@ export function ChatScreen() {
     } catch (error) {
       if (controller.signal.aborted) dispatch({ type: "stopped" });
       else if (error instanceof ApiError && error.status === 401) goToLogin();
-      else if (error instanceof ApiError) dispatch({ type: "failed", code: error.code, message: error.message });
-      else dispatch({ type: "failed", code: "NETWORK", message: "Network error" });
+      else if (error instanceof ApiError) dispatch({ type: "failed", code: error.code });
+      else dispatch({ type: "failed", code: "NETWORK" });
     } finally {
       abort.current = null;
       void loadConversations();
@@ -164,7 +165,7 @@ export function ChatScreen() {
       if (id === state.conversationId) startNew();
       await loadConversations();
     } catch (e) {
-      window.alert(e instanceof ApiError ? e.message : "Could not delete the chat.");
+      window.alert(errorText(e, "Could not delete the chat."));
     }
   }
 

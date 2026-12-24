@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { api, ApiError, rupees } from "@/lib/api";
+import { api, rupees } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { whoAdded } from "@/lib/group";
 import type { Cart } from "@/lib/types";
 
@@ -16,7 +17,7 @@ export function CartPanel({ cart, disabled, onChange }: { cart: Cart | null; dis
     try {
       onChange(await api<Cart>(path, { method, json }));
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : "Could not change the cart.");
+      setError(errorText(e, "Could not change the cart."));
     } finally {
       setBusy(false);
     }
