@@ -44,10 +44,8 @@ class Settings(BaseSettings):
     eval_price_out: float = 2.50
     eval_gemini_rpm: int = 5
     eval_gemini_tpm: int = 250_000
-    eval_gemini_rpd: int = 20
     eval_groq_rpm: int = 10
     eval_groq_tpm: int = 8_000
-    eval_groq_rpd: int = 100
     eval_groq_tpd: int = 200_000
 
     @model_validator(mode="after")

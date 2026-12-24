@@ -36,7 +36,7 @@ def public_text(text: str) -> str:
 
 
 class Interrupted(Exception):
-    """The intent stopped half way (quota, --max-calls, a dead provider). It is not saved."""
+    """The intent stopped half way (rate limits, --max-calls, a dead provider). It is not saved."""
 
 
 @contextmanager

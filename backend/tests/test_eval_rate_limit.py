@@ -11,9 +11,9 @@ from app.db import SessionLocal
 from app.models import Conversation, LLMCall, User
 from evals.rate_limit import EvalRouter, Limits, PastCall, RateLimiter, load_calls
 
-NOON = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)  # 04:00 in Los Angeles
-GROQ = Limits(rpm=10, tpm=8000, rpd=100, tpd=200_000)
-GEMINI = Limits(rpm=5, tpm=250_000, rpd=20, pacific_day=True)
+NOON = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+GROQ = Limits(rpm=10, tpm=8000, tpd=200_000)
+GEMINI = Limits(rpm=5, tpm=250_000)
 
 
 class World:
@@ -73,36 +73,14 @@ def test_a_request_above_the_minute_limit_never_fits(world):
     assert world.limiter().check("groq", "m", 8001).kind == "too_large"
 
 
-def test_gemini_day_resets_at_midnight_pacific(world):
-    world.add("gemini", "m", 3 * 3600, times=20)  # 01:00 Pacific, today
-    limiter = world.limiter()
-    verdict = limiter.check("gemini", "m", 100)
-    assert verdict.kind == "daily" and verdict.until == datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc)
-    assert limiter.remaining_today("gemini", "m") == 0
-    world.now = verdict.until
-    assert limiter.check("gemini", "m", 100).kind == "ready" and limiter.remaining_today("gemini", "m") == 20
-
-
-def test_calls_from_yesterday_pacific_do_not_count(world):
-    world.add("gemini", "m", 5 * 3600, times=20)  # 23:00 Pacific, yesterday
-    assert world.limiter().check("gemini", "m", 100).kind == "ready"
-
-
-def test_groq_day_is_the_last_24_hours(world):
-    world.add("groq", "m", 23 * 3600, times=1)
-    world.add("groq", "m", 3600, times=99)
-    verdict = world.limiter().check("groq", "m", 100)
-    assert verdict.kind == "daily" and verdict.until == NOON + timedelta(hours=1, seconds=2)
-
-
 def test_groq_tokens_per_day(world):
     world.add("groq", "m", 7200, tokens=6000, times=33)  # 198,000
     limiter = world.limiter()
     assert limiter.check("groq", "m", 2000).kind == "ready"
-    assert limiter.check("groq", "m", 3000).kind == "daily"
+    assert limiter.check("groq", "m", 3000).kind == "out"
 
 
-def test_daily_count_comes_from_the_database_so_a_restart_keeps_it():
+def test_the_count_comes_from_the_database_so_a_restart_keeps_it():
     now = datetime.now(timezone.utc)
     with SessionLocal() as session, session.begin():
         user = User(token_hash="eval-limit-test", city="Pune")
@@ -117,7 +95,8 @@ def test_daily_count_comes_from_the_database_so_a_restart_keeps_it():
     calls = load_calls("groq", "restart-test", now - timedelta(minutes=5))
     assert len(calls) == 2 and calls[0].tokens == 120  # network errors and 404s used no quota
     for _ in range(2):  # a new limiter object is what a restart gives
-        assert RateLimiter({"groq": GROQ}).remaining_today("groq", "restart-test") == 98
+        assert RateLimiter({"groq": Limits(rpm=2)}).check("groq", "restart-test", 1).kind == "wait"
+        assert RateLimiter({"groq": Limits(tpd=250)}).check("groq", "restart-test", 11).kind == "out"
 
 
 # ---------- router ----------
@@ -169,25 +148,13 @@ def test_router_waits_when_every_model_is_at_a_minute_limit(world):
     assert answer.text == "ok" and world.slept == [52.0] and router.waited_seconds == 52.0 and router.stop is None
 
 
-def test_router_stops_when_every_model_is_out_for_the_day(world):
-    models = FakeModel(world, "gemini", "a"), FakeModel(world, "groq", "b")
-    world.add("gemini", "a", 7200, times=20)
-    world.add("groq", "b", 7200, times=100)
-    router = make_router(world, *models)
-    with pytest.raises(LLMError) as error:
-        ask(router)
-    assert error.value.kind == "quota" and router.stop.kind == "quota" and world.slept == []
-    assert router.stop.resume_at == datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc)  # Gemini opens before Groq
-    assert [m.asked for m in models] == [0, 0]
-
-
 def test_router_stops_when_only_a_too_small_model_has_quota_left(world):
     big, small = FakeModel(world, "gemini", "a"), FakeModel(world, "groq", "b")
-    world.add("gemini", "a", 7200, times=20)
     router = make_router(world, big, small)
+    router.limiter.mark_exhausted("gemini", "a", 7200)
     with pytest.raises(LLMError):
         ask(router, "x" * 40_000)
-    assert router.stop.kind == "oversize" and router.stop.resume_at == datetime(2026, 12, 23, 8, 0, tzinfo=timezone.utc)
+    assert router.stop.kind == "oversize" and router.stop.resume_at == NOON + timedelta(hours=2)
     assert small.asked == 0
 
 
@@ -207,13 +174,48 @@ def test_a_daily_429_moves_on_and_is_remembered(world):
     answer, records = ask(router)
     assert answer.model == "b" and [r.status for r in records] == ["error", "ok"] and world.slept == []
     ask(router)
-    assert first.asked == 1 and router.limiter.remaining_today("gemini", "a") == 0
+    assert first.asked == 1  # not asked again before the time that the provider gave
 
 
-def test_a_minute_429_waits_for_retry_after(world):
-    model = FakeModel(world, "groq", "b", [LLMError("rate_limit", "slow down", 429, retry_after=17)])
-    answer, _ = ask(make_router(world, model))
-    assert answer.text == "ok" and world.slept == [17.0]
+def slow_down(retry_after=None, daily=False):
+    return LLMError("rate_limit", "slow down", 429, retry_after=retry_after, daily=daily)
+
+
+@pytest.mark.parametrize("a, b", [((17, False), (30, False)), ((None, True), (30, False)), ((7200, True), (3600, True))])
+def test_router_stops_when_every_model_refuses_with_a_rate_limit(world, a, b):
+    models = FakeModel(world, "gemini", "a", [slow_down(*a)] * 9), FakeModel(world, "groq", "b", [slow_down(*b)] * 9)
+    router = make_router(world, *models)
+    with pytest.raises(LLMError) as error:
+        ask(router)
+    assert error.value.kind == "quota" and router.stop.kind == "quota" and "rate limited" in router.stop.message
+    assert [m.asked for m in models] == [1, 1] and world.slept == []  # each model is asked once, with no wait
+    assert router.stop.resume_at == NOON + timedelta(seconds=min(a[0] or 86400, b[0] or 86400))
+
+
+def test_a_429_from_one_model_does_not_stop_the_run(world):
+    first, second = FakeModel(world, "gemini", "a", [slow_down(17)]), FakeModel(world, "groq", "b")
+    router = make_router(world, first, second)
+    assert ask(router)[0].model == "b" and router.stop is None
+    world.now += timedelta(seconds=20)
+    assert ask(router)[0].model == "a"  # the pause is over
+
+
+def test_a_model_that_cools_from_an_earlier_request_gets_a_new_chance(world):
+    first = FakeModel(world, "gemini", "a", [slow_down(17)])
+    second = FakeModel(world, "groq", "b", ["ok", slow_down(300)])
+    router = make_router(world, first, second)
+    assert ask(router)[0].model == "b"
+    assert ask(router)[0].model == "a" and world.slept == [17.0] and router.stop is None
+
+
+def test_no_number_of_requests_stops_the_run(world):
+    """The old caps were 20 (Gemini) and 100 (Groq) requests per day."""
+    world.add("gemini", "a", 7200, times=5000)
+    world.add("groq", "b", 7200, tokens=1, times=5000)
+    for provider in ("gemini", "groq"):
+        assert world.limiter().check(provider, "ab"[provider == "groq"], 100).kind == "ready"
+    from app.config import Settings
+    assert not [name for name in Settings.model_fields if name.endswith("_rpd")]
 
 
 def test_413_tries_another_model_for_this_request_only(world):

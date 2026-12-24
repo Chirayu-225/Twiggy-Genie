@@ -9,7 +9,7 @@ Run from the backend folder:
 
 Needs DATABASE_URL (migrated and seeded) and the LLM keys in .env. No server has to run: the
 script starts the app itself on a free local port. The eval users stay in the database, because
-the daily request count comes from their llm_calls rows.
+the token counts come from their llm_calls rows.
 """
 
 import argparse
@@ -90,12 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     if not providers:
         print("No usable model. Set the API keys, GEMINI_MODELS and GROQ_MODELS in .env.")
         return 2
-    limiter = RateLimiter(limits_from_settings())
-    print("Requests left today, from the llm_calls table:")
-    for provider in providers:
-        print(f"  {provider.name}:{provider.model}: {limiter.remaining_today(provider.name, provider.model)}")
-
-    router = EvalRouter(providers, limiter, max_calls=args.max_calls)
+    router = EvalRouter(providers, RateLimiter(limits_from_settings()), max_calls=args.max_calls)
     left = [i["id"] for i in chosen]
 
     def save(result: dict) -> None:

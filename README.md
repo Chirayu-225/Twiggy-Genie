@@ -266,10 +266,9 @@ python scripts/eval.py --report                # write the summary, the failure 
 |---|---|---|
 | Requests per minute | 5 (`EVAL_GEMINI_RPM`) | 10 (`EVAL_GROQ_RPM`) |
 | Tokens per minute | 250,000 (`EVAL_GEMINI_TPM`) | 8,000 (`EVAL_GROQ_TPM`) |
-| Requests per day | 20 (`EVAL_GEMINI_RPD`), new day at midnight Pacific time | 100 (`EVAL_GROQ_RPD`), last 24 hours |
 | Tokens per day | not set | 200,000 (`EVAL_GROQ_TPD`), last 24 hours |
 
-The script waits at a per-minute limit. It stops when no model has daily quota left. If only a small model has quota and an intent grows too large for it, the script puts that intent off and continues (at most 3 times per run). At the end it prints the intents that are left and the time to resume. It counts requests from the `llm_calls` table, so a restart keeps the count. Do not delete the eval users during a run: their `llm_calls` rows go with them. Requests from `probe_llm.py`, or from an app on another database, are not in the count.
+The script waits at a per-minute limit. When every model refuses with a rate limit error, it stops, and the current intent gets no result. If only a small model is not limited and an intent grows too large for it, the script puts that intent off and continues (at most 3 times per run). At the end it prints the intents that are left and the time to resume. It counts requests and tokens from the `llm_calls` table, so a restart keeps the count. Do not delete the eval users during a run: their `llm_calls` rows go with them. Requests from `probe_llm.py`, or from an app on another database, are not in the count.
 
 ## Known limits
 
@@ -362,7 +361,7 @@ Later pushes to `main` deploy only after CI passes. A push that changes only the
 | Variable | Needed on Render | Value |
 |---|---|---|
 | `DATABASE_URL` | yes, secret | Supabase session pooler string |
-| `GEMINI_API_KEY`, `GROQ_API_KEY` | yes, secret | One key is enough to run; both give more daily quota |
+| `GEMINI_API_KEY`, `GROQ_API_KEY` | yes, secret | One key is enough to run; both give more free quota |
 | `GEMINI_MODELS`, `GROQ_MODELS` | set in `render.yaml` | Model names, best first |
 | `PORT` | set in `render.yaml` | `10000` (local default: `8000`) |
 | `SIM_STAGE_SECONDS` | set in `render.yaml` | Seconds per order status stage |

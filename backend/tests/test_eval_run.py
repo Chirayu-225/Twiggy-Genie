@@ -227,13 +227,18 @@ def test_an_intent_too_large_for_todays_models_is_put_off_and_the_run_goes_on():
     big = Script("big-model")
     limiter = RateLimiter({"groq": Limits(tpm=4000)}, load=lambda *_: [])
     big.name = "gemini"
-    limiter.limits["gemini"] = Limits(rpd=0, pacific_day=True)
     limiter.mark_exhausted("gemini", "big-model", None)
     router = EvalRouter([big, small], limiter, say=lambda _: None)
     results: list[dict] = []
     left = run_all([INTENTS[1], INTENTS[11]], router, results.append, say=lambda _: None)
     assert left == [1] and [r["intent_id"] for r in results] == [11]
     assert router.stop is None and router.skipped_until is not None and big.n == 0
+
+
+def test_a_run_stops_without_a_result_when_every_model_is_rate_limited():
+    limit = LLMError("rate_limit", "429", 429, retry_after=30)
+    results, left, router = run(Script("limited", "Two of what?", ("search_restaurants", {}), limit, "never"), 11, 1, 18)
+    assert [r["intent_id"] for r in results] == [11] and left == [1, 18] and router.stop.kind == "quota"
 
 
 def test_a_request_that_the_model_breaks_is_saved_as_a_failure():
