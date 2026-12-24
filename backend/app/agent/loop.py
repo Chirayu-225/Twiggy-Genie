@@ -30,6 +30,7 @@ from app.agent import store
 from app.agent.checks import drop_unstated_limits, invented_prices, is_clear_yes, unagreed_substitute
 from app.agent.llm import CallRecord, Completion, LLMError, LLMRouter, ToolCall
 from app.agent.removals import removable
+from app.agent.replies import refusal_reply
 from app.agent.tools import MCPToolbox, ToolOutcome
 from app.config import settings
 from app.models import ChatMessage
@@ -212,7 +213,7 @@ class Agent:
 
         if not answer.strip() and tool_errors:
             # The model said nothing after a refusal: the user still hears what was refused.
-            fallback = "I could not do that. " + " ".join(e.get("message", "") for e in tool_errors)
+            fallback = refusal_reply(tool_errors)
             yield event("text_delta", text=fallback)
             await in_thread(store.add_message, self.conversation_id, turn, "assistant", fallback)
         usage["cost"] = round(usage["cost"], 6)

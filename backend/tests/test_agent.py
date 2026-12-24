@@ -335,7 +335,7 @@ def test_guardrail_error_reaches_the_user_and_is_not_retried(http, user):
     saved = http.get(f"/api/chat/conversations/{conversation_id(events)}", headers=h).json()["messages"]
     refused = [m for m in saved if m["role"] == "tool"][0]
     assert refused["is_error"] is True and refused["code"] == "ALLERGEN_CONFLICT"
-    assert "soy" in text(events) and text(events).startswith("I could not do that.")
+    assert text(events) == "That is not safe for your allergies."  # not the code, not the server's text
     assert http.get("/api/cart", headers=h).json()["items"] == []
 
 
