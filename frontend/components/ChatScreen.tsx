@@ -14,6 +14,7 @@ import { MessageList } from "./MessageList";
 import { OrderCard } from "./OrderCard";
 import { PreviewCard } from "./PreviewCard";
 import { Sidebar } from "./Sidebar";
+import { SuggestionsPanel } from "./SuggestionsPanel";
 
 const SUGGESTIONS = ["Veg biryani under 300", "Something spicy, no peanuts, in 30 minutes", "Show my last order"];
 
@@ -169,6 +170,7 @@ export function ChatScreen() {
     <div className="space-y-3 p-3">
       <CartPanel cart={state.cart} disabled={state.streaming} onChange={onCart} />
       {state.order && <OrderCard order={state.order} onChange={onOrder} />}
+      <SuggestionsPanel disabled={state.streaming} onCart={onCart} />
     </div>
   );
 

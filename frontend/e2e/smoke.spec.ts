@@ -84,3 +84,16 @@ test("chat follows new content at the bottom, and shows New messages when scroll
   await expect.poll(distance).toBeLessThanOrEqual(80);
   await expect(newMessages).toHaveCount(0);
 });
+
+test("a suggested dish goes into the cart with one click", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByRole("tab", { name: "Sign up" }).click();
+  await page.getByLabel("Email").fill(`e2e-suggest-${Date.now()}@example.com`);
+  await page.getByLabel("Password").fill("e2e-password-123");
+  await page.getByRole("button", { name: "Create account" }).click();
+  const panel = page.locator("aside").getByRole("region", { name: /^Good for/ });
+  await expect(panel.getByRole("listitem")).toHaveCount(6);
+  await panel.getByRole("button", { name: /^Add/ }).first().click();
+  await expect(panel.getByRole("status")).toContainText("Added");
+  await expect(page.locator("aside").getByRole("region", { name: "Cart" }).getByRole("listitem")).toHaveCount(1);
+});

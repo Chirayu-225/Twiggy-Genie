@@ -9,7 +9,7 @@ from starlette.routing import Route
 from app import health
 from app.errors import CommerceError
 from app.mcp_server import MCPEndpoint, build_mcp_app, mcp
-from app.routes import auth, cart, chat, eval, orders, profile, restaurants
+from app.routes import auth, cart, chat, eval, orders, profile, restaurants, suggestions
 from app.static_ui import ui_fallback
 
 
@@ -22,7 +22,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
-for module in (auth, profile, eval, restaurants, cart, orders, chat):
+for module in (auth, profile, eval, restaurants, cart, orders, chat, suggestions):
     app.include_router(module.router, prefix="/api")
 app.include_router(health.router)
 # MCP on the same origin. A Route (not a Mount) keeps the exact path /mcp, with no redirect to /mcp/.

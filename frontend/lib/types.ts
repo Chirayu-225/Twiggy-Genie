@@ -36,6 +36,23 @@ export type Order = {
   can_cancel: boolean;
 };
 
+export type SuggestedDish = {
+  dish_id: string;
+  name: string;
+  price: number;
+  rating: number;
+  restaurant_name: string;
+  cuisine: string;
+};
+
+export type Suggestions = {
+  meal: string;
+  title: string;
+  weather: { temperature_c: number; condition: "clear" | "cloudy" | "rain" | "snow" } | null;
+  weather_note: string | null;
+  dishes: SuggestedDish[];
+};
+
 export type Profile = {
   address: string | null;
   city: string;
