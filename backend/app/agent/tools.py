@@ -29,7 +29,7 @@ LLM_DESCRIPTIONS = {
     "preview_order": "Check the cart and get a confirmation_id (10 min, single use). Show the summary and wait "
                      "for the user's yes.",
     "place_order": "Place the order with the confirmation_id from preview_order, only after the user said yes. "
-                   "extra_confirm true only after a second yes for totals above ₹2000.",
+                   "extra_confirm true only after a second yes, for a total above the budget or ₹2000.",
     "track_order": "Status and ETA of one of the user's orders.",
     "cancel_order": "Cancel an order while PLACED or ACCEPTED. Ask the user first.",
     "update_cart_item": "Set the qty (1-20) of a dish already in the cart. Then preview_order again.",

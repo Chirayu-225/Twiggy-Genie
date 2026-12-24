@@ -6,7 +6,7 @@ Rules enforced here in code, not only in the prompt:
    or a mixed reply such as "yes but remove the raita" is refused, and the model asks again.
 2. Every tool result goes back to the model inside a <tool_result> data block.
 3. A call that was refused is not sent again in the same turn; refusals reach the user.
-4. A total above 2000 needs a second confirmation: extra_confirm=true is allowed only in a user
+4. A total above the budget or above 2000 needs a second confirmation: extra_confirm=true is allowed only in a user
    turn that comes after the turn where the loop or server asked for it, and that is a clear yes too.
 5. A price, time, rating or spice limit that neither the user nor the profile gave is removed from a
    search or menu call. The call runs without it, and the result tells the model.
@@ -291,10 +291,12 @@ class Agent:
                            "something, answer it. If it changes something, change only the dish that it names, and call "
                            "preview_order again. If that dish is not in the cart, say what is in the cart and ask. If the user said no, do not order. Otherwise ask the user to reply 'yes' to "
                            "place the order.")
-        if preview["extra"] and args.get("extra_confirm") is True and state.get("extra_allowed") != cid:
+        if not preview["extra"]:
+            args.pop("extra_confirm", None)  # nothing was asked a second time, so the server must decide
+        elif args.get("extra_confirm") is True and state.get("extra_allowed") != cid:
             state["extra_pending"] = {"cid": cid, "turn": turn, "total": preview["total"]}
             return refusal("LOOP_SECOND_CONFIRMATION_REQUIRED",
-                           f"The total ₹{preview['total']} is above ₹2000. Ask the user to confirm this amount "
+                           f"The total ₹{preview['total']} is above the budget or ₹2000. Ask the user to confirm this amount "
                            "a second time and wait for the reply before extra_confirm true.")
         return None
 
@@ -362,6 +364,8 @@ class Agent:
             state["extra_allowed"] = None
         elif name == "place_order" and outcome.code == "EXTRA_CONFIRMATION_REQUIRED":
             state["extra_pending"] = {"cid": args.get("confirmation_id"), "turn": turn, "total": data.get("total")}
+            # The budget can change after the preview. From here on this preview needs the second yes too.
+            state["previews"][args.get("confirmation_id")]["extra"] = True
 
     async def _add_tool_message(self, messages: list[dict[str, Any]], call: ToolCall, outcome: ToolOutcome,
                                 turn: int) -> None:

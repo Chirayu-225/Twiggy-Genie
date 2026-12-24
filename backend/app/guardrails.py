@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 MAX_QTY = 20
-EXTRA_CONFIRMATION_THRESHOLD = 2000  # rupees; a total above this needs extra_confirm
+EXTRA_CONFIRMATION_THRESHOLD = 2000  # rupees; a total above this, or above the user's budget, needs extra_confirm
 
 # Which dish veg_type values each diet allows. Jain also needs jain_friendly (see diet_problem).
 DIET_ALLOWS = {
@@ -64,11 +64,15 @@ def qty_problem(qty: object) -> Problem | None:
     return None
 
 
-def needs_extra_confirmation(total: int) -> bool:
-    return total > EXTRA_CONFIRMATION_THRESHOLD
-
-
 def budget_warning(total: int, budget: int) -> str | None:
     if total > budget:
         return f"Total ₹{total} is above the budget of ₹{budget}"
     return None
+
+
+def extra_confirmation_reasons(total: int, budget: int) -> list[str]:
+    """Why the user must agree a second time. Empty list: one yes is enough."""
+    reasons = [warning] if (warning := budget_warning(total, budget)) else []
+    if total > EXTRA_CONFIRMATION_THRESHOLD:
+        reasons.append(f"Total ₹{total} is above ₹{EXTRA_CONFIRMATION_THRESHOLD}")
+    return reasons

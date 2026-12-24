@@ -305,7 +305,8 @@ def test_preview_contents(client, make_user):
     add(client, h, DOSA, 2)
     p = preview(client, h)
     assert p["total"] == 686 and p["restaurant_id"] == "R001" and p["budget"] == 500
-    assert p["budget_warning"] and p["requires_extra_confirmation"] is False
+    assert p["budget_warning"] and p["requires_extra_confirmation"] is True
+    assert p["warnings"] == ["Total ₹686 is above the budget of ₹500. A second yes is needed before the order."]
     assert p["eta_minutes"] >= 10 and len(p["confirmation_id"]) >= 30
     expires = datetime.fromisoformat(p["expires_at"].replace("Z", "+00:00"))  # Python 3.10 cannot read "Z"
     assert expires == datetime(2026, 12, 22, 12, 10, tzinfo=timezone.utc)
@@ -458,6 +459,34 @@ def test_orders_above_2000_need_extra_confirm(client, make_user):
     assert client.post("/api/orders", headers=h, json={"confirmation_id": p["confirmation_id"], "extra_confirm": "true"}).status_code == 422
     assert client.get("/api/orders", headers=h).json() == [] and cart(client, h)["total"] == 2058
     assert place(client, h, p["confirmation_id"], extra_confirm=True).status_code == 201
+
+
+def test_orders_above_the_budget_need_extra_confirm(client, make_user):
+    h = make_user(budget=342)
+    add(client, h, DOSA)  # 343
+    cid = preview(client, h)["confirmation_id"]
+    response = place(client, h, cid)
+    assert response.status_code == 409 and code(response) == "EXTRA_CONFIRMATION_REQUIRED"
+    assert response.json()["detail"]["budget"] == 342 and "above the budget" in response.json()["detail"]["message"]
+    assert client.get("/api/orders", headers=h).json() == [] and cart(client, h)["total"] == 343
+    assert place(client, h, cid, extra_confirm=True).status_code == 201
+
+
+def test_an_order_at_the_budget_needs_one_yes(client, make_user):
+    h = make_user(budget=343)
+    add(client, h, DOSA)
+    p = preview(client, h)
+    assert p["requires_extra_confirmation"] is False and p["warnings"] == []
+    assert place(client, h, p["confirmation_id"]).status_code == 201
+
+
+def test_a_budget_that_drops_after_the_preview_counts(client, make_user):
+    h = make_user(budget=500)
+    add(client, h, DOSA)
+    cid = preview(client, h)["confirmation_id"]
+    profile = client.get("/api/profile", headers=h).json()
+    client.put("/api/profile", headers=h, json=profile | {"default_budget": 100})
+    assert code(place(client, h, cid)) == "EXTRA_CONFIRMATION_REQUIRED"
 
 
 # ---------- isolation ----------

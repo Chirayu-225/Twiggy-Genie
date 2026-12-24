@@ -229,6 +229,37 @@ def test_over_2000_needs_a_second_confirmation(http, user):
     assert orders(http, h)[0]["total"] == 2058
 
 
+def test_over_the_budget_needs_a_second_clear_yes(http, user):
+    h = user(budget=300)
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA})), use(("preview_order", {})), say("₹343 is above your budget. Yes?"),
+        place(extra=True), say("Please confirm ₹343 again."),
+        place(extra=True), say("Please reply yes or no."),
+        place(extra=True), say("Ordered."),
+    ]))
+    cid = conversation_id(chat(http, h, "One masala dosa"))
+    assert results(chat(http, h, "yes", cid)) == [("place_order", "LOOP_SECOND_CONFIRMATION_REQUIRED")]
+    assert results(chat(http, h, "ok but is there a discount?", cid)) == [("place_order", "LOOP_NO_CLEAR_YES")]
+    assert orders(http, h) == []
+    assert results(chat(http, h, "yes, I confirm the total", cid)) == [("place_order", None)]
+
+
+def test_a_budget_that_drops_after_the_preview_also_needs_the_second_yes(http, user):
+    """The preview said that one yes is enough. The server refuses, and the model tries again in the same turn."""
+    h = user(budget=500)
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA})), use(("preview_order", {})), say("₹343. Yes?"),
+        place(extra=True), place(extra=True), say("Please confirm ₹343 again."),
+        place(extra=True), say("Ordered."),
+    ]))
+    cid = conversation_id(chat(http, h, "One masala dosa"))
+    http.put("/api/profile", headers=h, json=http.get("/api/profile", headers=h).json() | {"default_budget": 100})
+    first = results(chat(http, h, "yes", cid))
+    assert first[0] == ("place_order", "EXTRA_CONFIRMATION_REQUIRED") and first[1][1].startswith("LOOP_")
+    assert orders(http, h) == []
+    assert results(chat(http, h, "yes", cid)) == [("place_order", None)]
+
+
 def test_extra_confirm_in_the_first_yes_is_refused(http, user):
     h = user(budget=5000)
     use_llms(ScriptedLLM("fake-a", [

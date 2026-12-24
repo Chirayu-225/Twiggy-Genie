@@ -50,6 +50,7 @@ export function PreviewCard({
           ))}
         </ul>
       )}
+      {extra && <p className="mt-2 text-sm text-stone-700">Genie asks for a second yes before it places this order.</p>}
       <p className="mt-2 text-sm text-stone-700" aria-live="polite">
         {stale
           ? "The cart changed after this preview. Ask Genie for a new preview."
@@ -61,10 +62,10 @@ export function PreviewCard({
         <button
           type="button"
           disabled={blocked || busy}
-          onClick={() => onYes(extra ? "yes, I confirm the high total" : "yes")}
+          onClick={() => onYes(extra ? "yes, I confirm the total" : "yes")}
           className="rounded bg-orange-700 px-3 py-1.5 font-medium text-white hover:bg-orange-800 disabled:bg-stone-400"
         >
-          {extra ? "Yes, I confirm the high total" : "Yes, place order"}
+          {extra ? "Yes, I confirm the total" : "Yes, place order"}
         </button>
         <button type="button" onClick={onCancel} className="rounded border border-stone-300 bg-white px-3 py-1.5">
           Cancel

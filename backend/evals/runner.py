@@ -23,11 +23,10 @@ from app.db import SessionLocal
 from app.main import app
 from app.models import Cart, CartItem, ChatMessage, Confirmation, Dish, LLMCall, Order, OrderItem, Restaurant, User
 from app.security import hash_token
-from evals.judge import CartSeen, ChatState, DishFact, judge, matching_dishes, next_move, violations_of
+from evals.judge import DEFAULT_BUDGET, CartSeen, ChatState, DishFact, judge, matching_dishes, next_move, violations_of
 from evals.rate_limit import EvalRouter
 
 MAX_SKIPS = 3  # intents per run that may be put off because only a larger model could finish them
-DEFAULT_BUDGET = 500  # the app's own default, for intents with no budget in the profile
 
 
 def public_text(text: str) -> str:

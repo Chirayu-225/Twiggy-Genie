@@ -17,7 +17,7 @@ from app.cities import city_centre
 from app.config import settings
 from app.errors import CommerceError
 from app.eta import haversine_km, order_eta
-from app.guardrails import EXTRA_CONFIRMATION_THRESHOLD, budget_warning, needs_extra_confirmation
+from app.guardrails import EXTRA_CONFIRMATION_THRESHOLD, budget_warning, extra_confirmation_reasons
 from app.models import Cart, Confirmation, Dish, Order, OrderItem, Profile, Restaurant, User
 from app.services.cart import Line, cart_hash, cart_lines, get_cart, to_lines
 from app.services.common import (
@@ -125,13 +125,7 @@ def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
     session.add(confirmation)
     session.commit()
     budget = checked.profile.default_budget
-    over_budget = budget_warning(checked.total, budget)
-    extra = needs_extra_confirmation(checked.total)
-    warnings = [over_budget] if over_budget else []
-    if extra:
-        warnings.append(
-            f"Total is above ₹{EXTRA_CONFIRMATION_THRESHOLD}. The user must agree a second time before ordering."
-        )
+    reasons = extra_confirmation_reasons(checked.total, budget)
     return PreviewOut(
         confirmation_id=confirmation.id,
         expires_at=confirmation.expires_at,
@@ -141,9 +135,9 @@ def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
         total=checked.total,
         eta_minutes=checked.eta_minutes,
         budget=budget,
-        budget_warning=over_budget,
-        requires_extra_confirmation=extra,
-        warnings=warnings,
+        budget_warning=budget_warning(checked.total, budget),
+        requires_extra_confirmation=bool(reasons),
+        warnings=[f"{reason}. A second yes is needed before the order." for reason in reasons],
     )
 
 
@@ -166,12 +160,15 @@ def place_order(
     checked = _checked_cart(session, user)
     if checked.hash != confirmation.cart_hash or checked.total != confirmation.total:
         raise CommerceError(409, "CART_CHANGED", "The cart does not match the preview. Preview again.")
-    if needs_extra_confirmation(checked.total) and extra_confirm is not True:
+    # The budget of now counts, not the one at the preview.
+    reasons = extra_confirmation_reasons(checked.total, checked.profile.default_budget)
+    if reasons and extra_confirm is not True:
         raise CommerceError(
             409,
             "EXTRA_CONFIRMATION_REQUIRED",
-            f"Total ₹{checked.total} is above ₹{EXTRA_CONFIRMATION_THRESHOLD}. Ask the user again, then send extra_confirm true.",
+            f"{'. '.join(reasons)}. Ask the user again, then send extra_confirm true.",
             total=checked.total,
+            budget=checked.profile.default_budget,
         )
     order = Order(
         user_id=user.id,

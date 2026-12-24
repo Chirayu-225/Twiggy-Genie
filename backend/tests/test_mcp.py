@@ -238,7 +238,7 @@ def test_update_cart_item_cannot_raise_an_unsafe_dish(base_url, new_token, http)
 
 
 def test_users_cannot_change_each_others_carts(base_url, new_token):
-    a, b = new_token(), new_token()
+    a, b = new_token(budget=5000), new_token()
 
     async def a_fills(client):
         await client.call_tool("add_to_cart", {"dish_id": DOSA, "qty": 2})
@@ -343,7 +343,7 @@ def test_place_order_refusals(base_url, new_token, monkeypatch):
         codes["reused"] = error_code(await client.call_tool("place_order", {"confirmation_id": good}))
         return codes
 
-    assert run(base_url, new_token(), steps) == {
+    assert run(base_url, new_token(budget=5000), steps) == {
         "no_preview": "CONFIRMATION_NOT_FOUND",
         "empty_cart": "CART_EMPTY",
         "wrong_id": "CONFIRMATION_NOT_FOUND",
@@ -351,6 +351,18 @@ def test_place_order_refusals(base_url, new_token, monkeypatch):
         "cart_changed": "CONFIRMATION_VOIDED",
         "reused": "CONFIRMATION_USED",
     }
+
+
+def test_over_the_budget_needs_extra_confirm(base_url, new_token):
+    async def steps(client):
+        await client.call_tool("add_to_cart", {"dish_id": DOSA})  # 343
+        preview = ok(await client.call_tool("preview_order", {}))
+        cid = preview["confirmation_id"]
+        refused = error_code(await client.call_tool("place_order", {"confirmation_id": cid}))
+        return preview["requires_extra_confirmation"], refused, ok(await client.call_tool(
+            "place_order", {"confirmation_id": cid, "extra_confirm": True}))["status"]
+
+    assert run(base_url, new_token(budget=300), steps) == (True, "EXTRA_CONFIRMATION_REQUIRED", "PLACED")
 
 
 def test_over_2000_needs_extra_confirm(base_url, new_token):

@@ -8,8 +8,8 @@ import pytest
 from app.eta import haversine_km, listing_eta, order_eta, travel_minutes
 from app.guardrails import (
     budget_warning,
+    extra_confirmation_reasons,
     dish_problems,
-    needs_extra_confirmation,
     qty_problem,
     restaurant_problem,
 )
@@ -53,8 +53,14 @@ def test_qty(qty, ok):
 
 
 def test_money_rules():
-    assert not needs_extra_confirmation(2000) and needs_extra_confirmation(2001)
     assert budget_warning(500, 500) is None and budget_warning(501, 500)
+
+
+@pytest.mark.parametrize("total, budget, reasons", [
+    (500, 500, 0), (501, 500, 1), (2000, 2000, 0), (2001, 5000, 1), (2001, 2000, 2), (1500, 5000, 0), (100, 99, 1),
+])
+def test_a_second_yes_is_needed_above_the_budget_or_2000(total, budget, reasons):
+    assert len(extra_confirmation_reasons(total, budget)) == reasons
 
 
 def test_cart_hash_ignores_order_but_not_content():

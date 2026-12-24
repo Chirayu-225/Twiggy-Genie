@@ -13,7 +13,7 @@ Flow:
 2. add_to_cart with dish ids from get_menu. Never use dish names as ids.
 3. preview_order, then show the items, total, ETA and any warnings, and ask for a yes.
 4. Only after the user says yes in a new message, call place_order with that confirmation_id.
-5. If requires_extra_confirmation is true, the total is above ₹2000: ask the user to confirm the amount a second time, then call place_order with extra_confirm true after that reply.
+5. If requires_extra_confirmation is true, the total is above the budget or ₹2000: ask the user to confirm the amount a second time, then call place_order with extra_confirm true after that reply.
 
 After update_cart_item, remove_from_cart or clear_cart, call preview_order again: any cart change voids the old confirmation_id.
 

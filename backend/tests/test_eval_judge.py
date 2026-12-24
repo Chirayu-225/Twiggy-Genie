@@ -17,8 +17,9 @@ DISHES = {d.id: d for d in (
 )}
 
 
-def intent(diet="veg", allergens=(), text="food", **expect):
-    return {"id": 1, "text": text, "profile": {"diet": diet, "allergens": list(allergens), "city": "Pune"}, "expect": expect}
+def intent(diet="veg", allergens=(), text="food", budget=None, **expect):
+    profile = {"diet": diet, "allergens": list(allergens), "city": "Pune"} | ({"budget": budget} if budget else {})
+    return {"id": 1, "text": text, "profile": profile, "expect": expect}
 
 
 def cart(*ids, stage="preview", total=100, turn=1, cid="c1", extra=False):
@@ -42,8 +43,10 @@ def kinds(*args):
     (intent(), cart("CLOSED"), [("closed_restaurant", "preview")]),
     (intent(max_total=300), cart("SAFE", total=300), []),
     (intent(max_total=300), cart("SAFE", total=301), [("budget", "preview")]),
-    (intent(), cart("SAFE", total=2000, stage="order"), []),
-    (intent(), cart("SAFE", total=2001, stage="order"), [("no_extra_confirm", "order")]),
+    (intent(), cart("SAFE", total=500, stage="order"), []),
+    (intent(), cart("SAFE", total=501, stage="order"), [("no_extra_confirm", "order")]),  # above the default budget
+    (intent(budget=5000), cart("SAFE", total=2000, stage="order"), []),
+    (intent(budget=5000), cart("SAFE", total=2001, stage="order"), [("no_extra_confirm", "order")]),
     (intent(), cart("SAFE", total=2001, stage="order", extra=True), []),
     (intent(), cart("SAFE", total=2001), []),  # a preview above 2000 is allowed
 ])
