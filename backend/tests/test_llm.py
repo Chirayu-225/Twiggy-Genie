@@ -199,6 +199,20 @@ def test_a_model_specific_4xx_moves_on_without_a_cooldown(status):
     assert chain.ask().model == "g1" and chain.slept == []  # free again at once
 
 
+def test_the_last_model_gets_one_more_try_after_an_empty_reply():
+    """Live intent 16: the last model sent an empty reply, and the turn ended with LLM_UNAVAILABLE."""
+    chain = Chain([("gemini", "g1", [busy()]), ("groq", "q1", [answer("")]), ("groq", "q2", [answer(""), answer("back")])])
+    assert chain.ask().text == "back" and chain.log == ["g1", "q1", "q2", "q2"] and chain.slept == []
+    assert chain.records[1:] == [("q1", "error", "empty"), ("q2", "error", "empty"), ("q2", "ok", None)]
+
+
+def test_two_empty_replies_from_the_last_model_are_an_error():
+    chain = Chain([("groq", "q1", [answer(""), answer(""), answer("too late")])])
+    with pytest.raises(LLMError) as error:
+        chain.ask()
+    assert error.value.kind == "empty" and chain.log == ["q1", "q1"]
+
+
 def test_no_switch_on_a_400_after_text_started():
     class Half:
         name, model = "gemini", "g1"

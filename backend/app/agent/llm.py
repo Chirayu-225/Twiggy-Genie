@@ -272,6 +272,7 @@ class LLMRouter:
     - 400, 413 or 422: the next model is tried at once, with no cooldown (see MODEL_SPECIFIC_STATUS).
     - Another 4xx (such as a bad key): stop, no fallback.
     - An empty reply (no text, no tool call): recorded as an error, then the next model, no cooldown.
+      The last available model gets the request once more, because no other model is left.
     - A model with no key or name is skipped.
     - After text has started to stream, no switch: the error goes up.
     """
@@ -311,10 +312,10 @@ class LLMRouter:
         for position, entry in enumerate(candidates):
             provider = entry.provider
             is_last = position == len(candidates) - 1
-            waited = False
+            waited = retried_empty = False
             while True:
                 started = time.monotonic()
-                sent_text = False
+                sent_text = empty = False
                 try:
                     async for item in provider.stream(messages, tools):
                         if isinstance(item, Completion):
@@ -346,6 +347,9 @@ class LLMRouter:
                             await self.sleep(min(error.retry_after, self.last_model_max_wait))
                             continue
                         self._cool(entry, error)
+                if empty and is_last and not retried_empty:
+                    retried_empty = True
+                    continue
                 break  # next model, at once
         raise last or LLMError("unavailable", "No LLM model is configured")
 

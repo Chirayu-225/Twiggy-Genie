@@ -217,10 +217,18 @@ class EvalRouter:
         too_large: set[str] = set()
         refused: set[str] = set()
         limited: set[str] = set()
+        last_empty, retried_empty = "", False
         for _ in range(MAX_ERRORS):
             if self.max_calls is not None and self.calls_made >= self.max_calls:
                 raise self._halt("max_calls", f"Reached --max-calls {self.max_calls}.")
-            provider = await self._pick(chars, too_large, refused, limited)
+            try:
+                provider = await self._pick(chars, too_large, refused, limited)
+            except LLMError as error:
+                if error.kind != "empty" or retried_empty:
+                    raise
+                retried_empty = True  # as in the app: no other model is left, so the last one gets one more try
+                refused.discard(last_empty)
+                continue
             label = self.label(provider)
             self.calls_made += 1
             started = self.limiter.clock()
@@ -241,6 +249,7 @@ class EvalRouter:
                             self.last_error = LLMError("empty", f"{label} returned no text and no tool call")
                             self.say(f"    {label} failed: empty reply")
                             refused.add(label)
+                            last_empty = label
                             break
                         yield item
                         return

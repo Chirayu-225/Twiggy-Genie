@@ -243,6 +243,19 @@ def test_a_400_or_an_empty_reply_moves_on_for_this_request_only(world):
         assert ask(router)[0].model == "a" and world.slept == [] and router.stop is None
 
 
+@pytest.mark.parametrize("replies, asked, fine", [(["", "ok"], 2, True), (["", "", "ok"], 2, False)])
+def test_the_last_model_gets_one_more_try_after_an_empty_reply(world, replies, asked, fine):
+    first, last = FakeModel(world, "gemini", "a", [""] * 5), FakeModel(world, "groq", "b", replies)
+    router = make_router(world, first, last)
+    if fine:
+        assert ask(router)[0].model == "b"
+    else:
+        with pytest.raises(LLMError) as error:
+            ask(router)
+        assert error.value.kind == "empty" and router.stop is None  # a real failure, so the runner saves it
+    assert (first.asked, last.asked) == (1, asked)
+
+
 def test_an_invalid_request_goes_up_without_a_stop(world):
     router = make_router(world, FakeModel(world, "groq", "a", [LLMError("client", "tool_use_failed", 400)]))
     with pytest.raises(LLMError):

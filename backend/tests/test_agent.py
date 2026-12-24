@@ -327,7 +327,7 @@ def test_an_unclear_first_reply_does_not_count_as_the_first_of_two_confirmations
 def test_guardrail_error_reaches_the_user_and_is_not_retried(http, user):
     h = user(allergens=["soy"])
     use_llms(ScriptedLLM("fake-a", [
-        use(("add_to_cart", {"dish_id": CHINESE})), use(("add_to_cart", {"dish_id": CHINESE})), say(""),
+        use(("add_to_cart", {"dish_id": CHINESE})), use(("add_to_cart", {"dish_id": CHINESE})), say(""), say(""),  # the last model is asked twice
     ]))
     events = chat(http, h, "Add the Chinese dish")
     assert results(events) == [("add_to_cart", "ALLERGEN_CONFLICT"), ("add_to_cart", "LOOP_ALREADY_REFUSED")]

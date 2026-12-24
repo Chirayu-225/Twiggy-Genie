@@ -155,7 +155,7 @@ def test_an_empty_reply_after_a_tool_call_moves_to_the_next_model(chat):
 
 
 def test_only_empty_replies_give_an_error_and_not_silence(chat):
-    events = chat("hi", FakeAPI("groq", [{"content": ""}]), FakeAPI("gemini", [{"content": " \n"}]))
+    events = chat("hi", FakeAPI("groq", [{"content": ""}]), FakeAPI("gemini", [{"content": " \n"}], [{"content": ""}]))
     assert events[-2][0] == "error" and events[-2][1] | {"message": ""} == {
         "code": "LLM_UNAVAILABLE", "message": "", "kind": "empty"}
 
