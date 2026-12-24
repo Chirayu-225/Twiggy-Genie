@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, rupees } from "@/lib/api";
 import { errorText } from "@/lib/errors";
 import { whoAdded } from "@/lib/group";
+import { followOrder } from "@/lib/orderStream";
 import type { Order, OrderStatus } from "@/lib/types";
 
 const STEPS: OrderStatus[] = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
@@ -17,7 +18,7 @@ const LABELS: Record<OrderStatus, string> = {
 };
 const FINAL: OrderStatus[] = ["DELIVERED", "CANCELLED"];
 
-/** An order with live status: polls every 3 seconds until it is delivered or cancelled. */
+/** An order with live status, pushed by the server until it is delivered or cancelled. */
 export function OrderCard({ order, onChange }: { order: Order; onChange: (order: Order) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -25,14 +26,7 @@ export function OrderCard({ order, onChange }: { order: Order; onChange: (order:
 
   useEffect(() => {
     if (done) return;
-    const timer = window.setInterval(async () => {
-      try {
-        onChange(await api<Order>(`/api/orders/${order.id}`));
-      } catch {
-        /* try again on the next tick */
-      }
-    }, 3000);
-    return () => window.clearInterval(timer);
+    return followOrder(order.id, onChange, () => api<Order>(`/api/orders/${order.id}`));
   }, [order.id, done, onChange]);
 
   async function cancel() {

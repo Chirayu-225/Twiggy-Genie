@@ -167,6 +167,41 @@ test("the preview card and the order card show the address of the profile", asyn
   await expect(page.locator("aside").getByRole("region", { name: /^Order #/ })).toContainText("Deliver to: 12 MG Road, Bengaluru");
 });
 
+/** Adds a dish, previews it and orders it. Returns the order card. */
+async function placeOrder(page: Page) {
+  await say(page, "Add a masala dosa please");
+  await expect(page.getByText("Added one Mysore Masala Dosa to your cart.")).toBeVisible();
+  await say(page, "preview");
+  await page.getByRole("button", { name: "Yes, place order" }).click();
+  return page.locator("aside").getByRole("region", { name: /^Order #/ });
+}
+
+test("the server pushes the order status, and the stream closes when the page is left", async ({ page }) => {
+  test.setTimeout(60_000); // one status stage takes 20 seconds
+  await signUp(page, "tracking");
+  const checks: string[] = [];
+  page.on("request", (r) => {
+    if (/\/api\/orders\/\d+$/.test(r.url())) checks.push(r.url());
+  });
+  const opened = page.waitForRequest(/\/api\/orders\/\d+\/events$/);
+  const closed = page.waitForEvent("requestfailed", { predicate: (r) => r.url().endsWith("/events"), timeout: 40_000 });
+  const card = await placeOrder(page);
+  await opened;
+  await expect(card).toContainText("Placed");
+  await expect(card).toContainText("Accepted", { timeout: 25_000 }); // a stage is 20 seconds
+  expect(checks).toEqual([]); // pushed, not polled
+  await page.getByRole("link", { name: "Profile" }).first().click();
+  await closed;
+});
+
+test("the order card checks every 3 seconds when the stream fails", async ({ page }) => {
+  await page.route(/\/api\/orders\/\d+\/events$/, (route) => route.abort());
+  await signUp(page, "polling");
+  const check = page.waitForResponse(/\/api\/orders\/\d+$/);
+  await placeOrder(page);
+  expect((await check).status()).toBe(200);
+});
+
 test("speech fills the message box and waits for Send, and the reply is spoken", async ({ page }) => {
   await page.addInitScript(FAKE_SPEECH);
   await signUp(page, "voice");
