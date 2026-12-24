@@ -59,6 +59,7 @@ async def chat(
             busy.try_acquire(conversation_id, ttl)
         profile = await anyio.to_thread.run_sync(store.load_profile, user.id)
         names = await anyio.to_thread.run_sync(store.dish_names)
+        past = await anyio.to_thread.run_sync(store.past_orders, user.id)
     except Exception:
         # Release only what this request took. A 409 from the database means another worker holds it.
         if body.conversation_id is not None:
@@ -67,7 +68,7 @@ async def chat(
             await anyio.to_thread.run_sync(store.release_lease, leased)
             busy.release(leased)
         raise
-    system_prompt = build_system_prompt(**profile)
+    system_prompt = build_system_prompt(**profile, past_orders=past)
 
     async def events() -> AsyncIterator[str]:
         try:

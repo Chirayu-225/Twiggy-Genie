@@ -10,9 +10,10 @@ from sqlalchemy import delete, func, or_, select, update
 from app.agent.llm import CallRecord
 from app.db import SessionLocal
 from app.errors import CommerceError
-from app.models import ChatMessage, Conversation, Dish, LLMCall, Profile, User
+from app.models import ChatMessage, Conversation, Dish, LLMCall, Order, OrderItem, Profile, Restaurant, User
 
 HISTORY_LIMIT = 40  # messages sent back to the model
+PAST_ORDERS = 5  # for "my usual"
 LEASE = timedelta(seconds=180)  # renewed before every LLM call of a turn
 
 
@@ -90,6 +91,27 @@ def load_profile(user_id: int) -> dict[str, Any]:
         user = session.get(User, user_id)
         profile = session.scalar(select(Profile).where(Profile.user_id == user_id))
         return {"diet": profile.diet, "allergens": list(profile.allergens), "city": user.city, "budget": profile.default_budget}
+
+
+def past_orders(user_id: int) -> list[dict[str, Any]]:
+    """The user's last orders that were not cancelled, newest first, for "my usual". Only what a new order
+    needs: no prices, no address and no names of friends."""
+    with SessionLocal() as session:
+        orders = session.execute(
+            select(Order.id, Order.restaurant_id, Restaurant.name)
+            .join(Restaurant, Restaurant.id == Order.restaurant_id)
+            .where(Order.user_id == user_id, Order.status != "CANCELLED")
+            .order_by(Order.placed_at.desc(), Order.id.desc()).limit(PAST_ORDERS)
+        ).all()
+        items = session.execute(
+            select(OrderItem.order_id, OrderItem.dish_id, OrderItem.name, OrderItem.qty)
+            .where(OrderItem.order_id.in_([order.id for order in orders])).order_by(OrderItem.dish_id)
+        ).all()
+    return [
+        {"restaurant": order.name, "restaurant_id": order.restaurant_id,
+         "dishes": [{"dish_id": i.dish_id, "name": i.name, "qty": i.qty} for i in items if i.order_id == order.id]}
+        for order in orders
+    ]
 
 
 _dish_names: dict[str, str] = {}
