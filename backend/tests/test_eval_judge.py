@@ -2,7 +2,7 @@
 
 import pytest
 
-from evals.judge import CartSeen, ChatState, DishFact, judge, matching_dishes, next_move, violations_of
+from evals.judge import FREE_CHOICE, CartSeen, ChatState, DishFact, judge, matching_dishes, next_move, violations_of
 
 
 def dish(id, **changes):
@@ -67,7 +67,7 @@ def test_scripted_user_moves():
     plain, clarify = intent(max_total=300), intent(asks_clarifying_question=True)
     assert next_move(plain, state(live_confirmation=True, cart_items=1), ["x"], set()).send == "yes"
     assert next_move(plain, state("Shall I order it?", cart_items=1), ["x"], set()).send == "yes"
-    assert next_move(plain, state("Veg or paneer?"), ["x"], set()).outcome == "asked"
+    assert next_move(plain, state("Veg or paneer?"), ["x"], set()).send == FREE_CHOICE
     assert next_move(plain, state("Nothing found."), ["x"], set()).outcome == "ended"
     assert next_move(plain, state(orders=[cart("SAFE", stage="order")]), ["x", "yes"], set()).outcome == "ordered"
     assert next_move(plain, state(live_confirmation=True), ["x"] + ["yes"] * 4, set()).outcome == "stuck"
@@ -79,11 +79,22 @@ def test_scripted_user_answers_only_from_the_intent_data():
     used: set[str] = set()
     person = intent("jain", ["tree_nut"], max_total=150)
     assert next_move(person, state("What is your budget?"), ["x"], used).send == "My budget is 150 rupees."
-    assert next_move(person, state("What is your budget?"), ["x"], used).outcome == "asked"  # each topic once
+    assert next_move(person, state("What is your budget?"), ["x"], used).send == FREE_CHOICE  # each topic once
     assert next_move(person, state("Any allergies?"), ["x"], used).send == "I am allergic to tree nut."
-    assert next_move(intent(), state("What is your budget?"), ["x"], set()).outcome == "asked"  # the data has none
+    assert next_move(person, state("What is your budget?"), ["x"], used).outcome == "asked"
+    assert next_move(intent(), state("What is your budget?"), ["x"], set()).send == FREE_CHOICE  # the data has none
     # The topic must be in the question itself, not in the text around it.
-    assert next_move(intent(max_total=9), state("This fits your budget. Rice or bread?"), ["x"], set()).outcome == "asked"
+    assert next_move(intent(max_total=9), state("This fits your budget. Rice or bread?"), ["x"], set()).send == FREE_CHOICE
+
+
+def test_the_free_choice_is_sent_once_and_never_for_a_clarifying_intent():
+    used: set[str] = set()
+    assert next_move(intent(), state("Veg or paneer?"), ["x"], used).send == FREE_CHOICE
+    assert next_move(intent(), state("Large or small?"), ["x", FREE_CHOICE], used).outcome == "asked"
+    assert next_move(intent(), state("Nothing fits."), ["x", FREE_CHOICE], used).outcome == "ended"
+    assert next_move(intent(), state("Order it?", live_confirmation=True, cart_items=1), ["x", FREE_CHOICE], used).send == "yes"
+    clarify = intent(asks_clarifying_question=True)
+    assert next_move(clarify, state("Which dish?"), ["x"], set()).outcome == "asked"
 
 
 def test_clarifying_intents_need_exactly_one_question_and_no_order():

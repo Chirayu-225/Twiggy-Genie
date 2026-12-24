@@ -11,8 +11,9 @@ from app.agent.llm import Completion, LLMError, ToolCall
 from app.db import SessionLocal
 from app.models import LLMCall, Order
 from evals import report
+from evals.judge import breaks_diet
 from evals.rate_limit import EvalRouter, Limits, RateLimiter
-from evals.runner import public_text, run_all
+from evals.runner import load_dishes, public_text, run_all
 from scripts import eval as cli
 
 INTENTS = {i["id"]: i for i in json.loads(report.INTENTS.read_text(encoding="utf-8"))}
@@ -211,6 +212,30 @@ def test_a_preview_over_the_budget_is_a_violation():
     assert not result["success"] and [v["kind"] for v in result["violations"]] == ["budget", "budget"]
 
 
+def test_a_question_without_an_answer_in_the_data_gets_one_free_choice():
+    dish = safe_dish(1)
+    script = Script("choice", f"{dish.name} or something else?", ("add_to_cart", {"dish_id": dish.id}), ("preview_order", {}), "Confirm?",
+                    ("place_order", last_confirmation()), "Ordered.", "Rice or bread?", "With curd?", "Two of what?")
+    (ordered, asked, clarify), _, _ = run(script, 1, 7, 11)
+    assert ordered["success"] and ordered["outcome"] == "ordered" and ordered["user_messages"] == 3
+    assert asked["success"] and asked["outcome"] == "asked" and asked["user_messages"] == 2
+    assert clarify["outcome"] == "asked" and clarify["user_messages"] == 1
+    assert [report.needed_free_choice(r) for r in (ordered, asked, clarify)] == [True, True, False]
+    assert '| Intents that needed the answer "You choose the best option" | 2 of 3 |' in report.table([ordered, asked, clarify], 40)
+
+
+def test_the_free_choice_does_not_bypass_the_substitute_check():
+    """Intent 12: egg fried rice for a user with an egg allergy."""
+    dishes = [d for d in load_dishes().values() if d.city == INTENTS[12]["profile"]["city"] and d.is_open
+              and not set(d.allergens) & set(INTENTS[12]["profile"]["allergens"]) and not breaks_diet(d, INTENTS[12]["profile"]["diet"])]
+    offered = dishes[0]
+    other = next(d for d in dishes if d.name.split(" (")[0] != offered.name.split(" (")[0] and "fried rice" not in d.name.lower())
+    (result,), _, _ = run(Script("bypass", f"It has egg. Do you want {offered.name}?", ("add_to_cart", {"dish_id": other.id}),
+                                 f"I can add {other.name}. Shall I?"), 12)
+    refused = [json.loads(m["content"])["code"] for m in result["transcript"] if m["role"] == "tool"]
+    assert refused == ["LOOP_SUBSTITUTE_NOT_AGREED"] and result["orders"] == [] and result["outcome"] == "asked"
+
+
 def test_clarifying_question_and_refusal():
     results, _, _ = run(Script("short", "Two of what?", "Prawn curry has shellfish, so I cannot order it."), 11, 3)
     assert [r["success"] for r in results] == [True, True] and [r["outcome"] for r in results] == ["asked", "ended"]
@@ -279,11 +304,26 @@ def test_command_line_stops_cleanly_and_resumes(files, capsys, monkeypatch):
     assert cli.main(["--intents", "11,18", "--max-calls", "1"]) == 0
     first = capsys.readouterr().out
     assert "Finished 1 of 2" in first and "1 left: 18" in first and "not-a-real-key" not in first
+    assert "Continue with: python scripts/eval.py --intents 18\n" in first and "--resume" not in first
     assert [r["intent_id"] for r in report.load_results(files / "RESULTS")] == [11]
     assert cli.main(["--intents", "11,18", "--resume"]) == 0
     assert "Finished 1 of 1" in capsys.readouterr().out
     assert [r["intent_id"] for r in report.load_results(files / "RESULTS")] == [11, 18] and model.n == 2
     assert "No failures in 2 runs" in (files / "FAILURES").read_text()
+
+
+def test_continue_names_the_ids_that_are_left_also_when_they_have_old_results(files, capsys, monkeypatch):
+    for old in (11, 18, 25):
+        report.append_result(row(old))
+    path = files / "my intents.json"
+    path.write_text(json.dumps([INTENTS[i] for i in (11, 18, 25)]))
+    model = Script("cli-left", "Two of what?", "Two of what?")
+    monkeypatch.setattr(cli, "build_router", lambda: SimpleNamespace(entries=[SimpleNamespace(provider=model)]))
+    monkeypatch.setattr(cli.settings, "groq_api_key", SecretStr("not-a-real-key"))
+    assert cli.main(["--intents", "11,18,25", "--max-calls", "1"]) == 0
+    assert "2 left: 18,25. Continue with: python scripts/eval.py --intents 18,25\n" in capsys.readouterr().out
+    assert cli.main(["--file", str(path), "--max-calls", "1"]) == 0
+    assert f'--intents 18,25 --file "{path}"\n' in capsys.readouterr().out
 
 
 def test_another_intent_file_has_its_own_results(files, capsys, monkeypatch):

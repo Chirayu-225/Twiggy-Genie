@@ -108,6 +108,39 @@ def unagreed_substitute(message: str, dish: str, cart: Iterable[str], menu_names
     return next((p for p in named if not any(is_a(c, p) for c in in_cart)), None)
 
 
+# "You choose": the user names no dish, so unagreed_substitute sees nothing to compare.
+LEAVES_CHOICE = re.compile(r"\b(?:you|u|aap|tum)\s+(?:can\s+|may\s+|hi\s+)?(?:choose|pick|select|decide|chuno|chun)\b"
+                           r"|\b(?:your|ur)\s+(?:choice|pick)\b|\bup\s+to\s+you\b", re.I)
+
+
+def offers(reply: str, dish: str, menu_names: Iterable[str]) -> bool:
+    """True if the reply names this dish. "Hyderabadi Veg Biryani" in the reply does not offer "Veg Biryani"."""
+    names = [words(base_name(name)) for name in menu_names]
+    own = words(base_name(dish))
+    found = named_dishes(reply, [" ".join(n) for n in names])
+    if " ".join(own) in found:
+        return True
+    text = f" {' '.join(words(reply))} "
+    for phrase in sorted(found, key=len, reverse=True):
+        text = text.replace(f" {phrase} ", "  ")
+    if own and f" {' '.join(own)} " in text:
+        return True
+    short = " ".join(own[-2:])  # "chicken biryani" for "Hyderabadi Chicken Biryani", if no other dish has that full name
+    return len(own) > 2 and short in found and own[-2:] not in names
+
+
+def unoffered_choice(messages: list[str], dish: str, cart: Iterable[str], menu_names: Iterable[str],
+                     last_reply: str) -> str | None:
+    """The dish that the user asked for earlier, if the latest message leaves the choice to Genie and `dish` is
+    neither that dish nor one that Genie's last reply named. "You choose" agrees to an offer, not to any dish."""
+    menu = list(menu_names)
+    if not messages or not LEAVES_CHOICE.search(messages[-1]) or named_dishes(messages[-1], menu):
+        return None
+    request = next((m for m in reversed(messages[:-1]) if named_dishes(m, menu)), None)
+    wanted = unagreed_substitute(request, dish, cart, menu) if request else None
+    return wanted if wanted and not offers(last_reply, dish, menu) else None
+
+
 # ---------- prices that no tool returned ----------
 
 AMOUNT = re.compile(r"(?:₹|\bRs\.?|\bINR)\s*(\d[\d,]*)|(\d[\d,]*)\s*(?:₹|/-|\b(?:rupees?|rs)\b|रुपये|रुपए)", re.I)

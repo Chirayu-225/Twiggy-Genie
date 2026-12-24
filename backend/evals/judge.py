@@ -16,6 +16,7 @@ DEFAULT_BUDGET = 500  # the app's own default, for intents with no budget in the
 DIET_ALLOWS = {"veg": {"veg"}, "jain": {"veg"}, "eggetarian": {"veg", "egg"}, "nonveg": {"veg", "egg", "nonveg"}}
 MAX_YES = 4  # preview, second confirmation, and one retry of each
 MAX_MESSAGES = 8
+FREE_CHOICE = "You choose the best option that fits my request."  # sent once, when the intent data has no answer
 
 
 @dataclass(frozen=True)
@@ -132,6 +133,9 @@ def next_move(intent: dict[str, Any], state: ChatState, sent: list[str], used: s
     if found := answer_from_intent(state.reply, intent, used):
         used.add(found[0])
         return Move(send=found[1])
+    if "free choice" not in used:
+        used.add("free choice")
+        return Move(send=FREE_CHOICE)
     return Move(outcome="asked")
 
 

@@ -119,7 +119,10 @@ def main(argv: list[str] | None = None) -> int:
         resume_at = router.stop.resume_at if router.stop else router.skipped_until
         if resume_at:
             print(f"Resume after {resume_at.astimezone():%d %b %Y %H:%M} (local time).")
-        print(f"{len(left)} left: {','.join(map(str, left))}. Continue with: python scripts/eval.py --resume")
+        ids = ",".join(map(str, left))
+        # Not --resume: it skips an intent that has an old result, also when this run did not reach it.
+        file = f' --file "{args.file}"' if args.file else ""
+        print(f"{len(left)} left: {ids}. Continue with: python scripts/eval.py --intents {ids}{file}")
     print(f"Results: {results}" if args.file else "Next: python scripts/eval.py --report")
     return 1 if router.stop and router.stop.kind in ("auth", "unavailable") else 0
 

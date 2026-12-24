@@ -11,7 +11,7 @@ Rules enforced here in code, not only in the prompt:
 5. A price, time, rating or spice limit that neither the user nor the profile gave is removed from a
    search or menu call. The call runs without it, and the result tells the model.
 6. If the user's message names a dish, a different dish is not added in its place. The model must ask
-   first; the user's next message can agree.
+   first; the user's next message can agree. "You choose" agrees only to a dish that Genie's last reply named.
 7. An answer with a price that no tool returned is taken back (text_reset event) and the model gets one
    more try. If that fails too, a fixed text replaces the answer.
 8. remove_from_cart, clear_cart and a lower quantity run only for dishes that the user clearly asked to
@@ -27,7 +27,7 @@ from typing import Any
 import anyio
 
 from app.agent import store
-from app.agent.checks import drop_unstated_limits, invented_prices, is_clear_yes, unagreed_substitute
+from app.agent.checks import drop_unstated_limits, invented_prices, is_clear_yes, unagreed_substitute, unoffered_choice
 from app.agent.llm import CallRecord, Completion, LLMError, LLMRouter, ToolCall
 from app.agent.removals import removable
 from app.agent.replies import refusal_reply
@@ -313,7 +313,14 @@ class Agent:
             return None
         wanted = unagreed_substitute(self.user_texts[-1], dish, state.get("cart_dishes", []), self.dish_names.values())
         if wanted is None:
-            return None
+            since_order = max(1, state["turn"] - state.get("order_turn", 0))  # one user message per turn
+            wanted = unoffered_choice(self.user_texts[-since_order:], dish, state.get("cart_dishes", []),
+                                      self.dish_names.values(), self.last_reply)
+            if wanted is None:
+                return None
+            return refusal("LOOP_SUBSTITUTE_NOT_AGREED",
+                           f"Not added. The user asked for '{wanted}' and left the choice to you, but your last reply did "
+                           f"not offer '{dish}'. Add a dish that you offered, or name this one and ask before you add it.")
         return refusal("LOOP_SUBSTITUTE_NOT_AGREED",
                        f"Not added. The user asked for '{wanted}', and '{dish}' is a different dish. Search for "
                        f"'{wanted}' if you have not. If it is not available or not safe, tell the user why, name "
@@ -366,6 +373,7 @@ class Agent:
             state["cart_dishes"] = [item["name"] for item in data.get("items", [])]
         elif name == "place_order" and not outcome.is_error:
             state["cart_dishes"] = []
+            state["order_turn"] = turn
             state["previews"] = {}
             state["extra_pending"] = None
             state["extra_allowed"] = None

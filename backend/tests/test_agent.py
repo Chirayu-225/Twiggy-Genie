@@ -20,6 +20,7 @@ from app.db import SessionLocal
 from app.main import app
 from app.models import ChatMessage, Conversation, Dish, LLMCall, Restaurant
 from app.services.orders import NO_ADDRESS
+from evals.judge import FREE_CHOICE
 
 DOSA, CHINESE = "D0001", "D0051"
 
@@ -568,6 +569,32 @@ def test_a_substitute_is_not_added_until_the_user_agrees(http, user):
     assert results(first) == [("add_to_cart", "LOOP_SUBSTITUTE_NOT_AGREED")]
     assert http.get("/api/cart", headers=h).json()["items"] == []  # the question leaves nothing in the cart
     assert results(chat(http, h, "yes", conversation_id(first))) == [("add_to_cart", None)]
+
+
+def test_you_choose_agrees_only_to_a_dish_that_genie_offered(http, user):
+    h = user(allergens=["egg"])
+    (offered, name), (other, _) = fried_rice("Schezwan Fried Rice"), fried_rice("Veg Hakka Noodles")
+    use_llms(ScriptedLLM("fake-a", [
+        say(f"Egg fried rice has egg. Do you want {name}?"),
+        use(("add_to_cart", {"dish_id": other})), use(("add_to_cart", {"dish_id": offered})), say("Added."),
+    ]))
+    first = chat(http, h, "egg fried rice please")
+    second = chat(http, h, FREE_CHOICE, conversation_id(first))
+    assert results(second) == [("add_to_cart", "LOOP_SUBSTITUTE_NOT_AGREED"), ("add_to_cart", None)]
+    assert [i["dish_id"] for i in http.get("/api/cart", headers=h).json()["items"]] == [offered]
+
+
+def test_a_dish_of_an_order_that_is_placed_does_not_limit_the_next_choice(http, user):
+    h = user()
+    rice, sweet = fried_rice("Egg Fried Rice")[0], fried_rice("Veg Hakka Noodles")[0]
+    use_llms(ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": rice})), use(("preview_order", {})), say("Shall I order it?"), place(), say("Ordered."),
+        say("Do you want noodles or soup?"), use(("add_to_cart", {"dish_id": sweet})), say("Added."),
+    ]))
+    cid = conversation_id(chat(http, h, "egg fried rice please"))
+    for message in ("yes", "I am still hungry"):
+        chat(http, h, message, cid)
+    assert results(chat(http, h, FREE_CHOICE, cid)) == [("add_to_cart", None)]
 
 
 def test_the_named_dish_and_then_an_extra_one_can_be_added(http, user):

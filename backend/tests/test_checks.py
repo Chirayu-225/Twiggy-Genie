@@ -2,7 +2,8 @@
 
 import pytest
 
-from app.agent.checks import drop_unstated_limits, invented_prices, named_dishes, unagreed_substitute
+from app.agent.checks import drop_unstated_limits, invented_prices, is_clear_yes, named_dishes, offers, unagreed_substitute, unoffered_choice
+from evals.judge import FREE_CHOICE
 
 
 @pytest.mark.parametrize("said, args, removed", [
@@ -72,6 +73,54 @@ def test_named_dishes(message, expected):
 ])
 def test_a_different_dish_needs_the_users_yes(message, dish, cart, wanted):
     assert unagreed_substitute(message, dish, cart, MENU) == wanted
+
+
+NAMES = ["Hyderabadi Chicken Biryani", "Veg Biryani", "Hyderabadi Veg Biryani", "Egg Fried Rice", "Schezwan Fried Rice (Regular)",
+         "Veg Fried Rice", "Gulab Jamun", "Paneer Curry", "Shahi Paneer Curry", "Prawn Curry"]
+
+
+@pytest.mark.parametrize("reply, dish, offered", [
+    ("How about Schezwan Fried Rice for ₹200?", "Schezwan Fried Rice (Regular)", True),
+    ("How about **schezwan fried rice**?", "Schezwan Fried Rice (Large)", True),
+    ("How about Schezwan Fried Rice?", "Veg Fried Rice", False),
+    ("Hyderabadi Veg Biryani is good. Shall I add it?", "Veg Biryani", False),  # a part of another name is no offer
+    ("Hyderabadi Veg Biryani or Veg Biryani?", "Veg Biryani", True),
+    ("I found a chicken biryani. Add it?", "Hyderabadi Chicken Biryani", True),  # the short name of one dish
+    ("I found a paneer curry. Add it?", "Shahi Paneer Curry", False),  # the short name is another dish
+    ("Do you want rice or curry?", "Veg Fried Rice", False), ("", "Gulab Jamun", False),
+])
+def test_what_a_reply_offers(reply, dish, offered):
+    assert offers(reply, dish, NAMES) is offered
+
+
+OFFER = "Egg Fried Rice has egg. Do you want Veg Fried Rice or Schezwan Fried Rice?"
+
+
+@pytest.mark.parametrize("messages, dish, reply, wanted", [
+    (["egg fried rice please", FREE_CHOICE], "Gulab Jamun", OFFER, "egg fried rice"),
+    (["egg fried rice please", FREE_CHOICE], "Veg Biryani", "It has egg. What else would you like?", "egg fried rice"),
+    (["egg fried rice please", FREE_CHOICE], "Veg Fried Rice", OFFER, None),
+    (["egg fried rice please", FREE_CHOICE], "Schezwan Fried Rice (Regular)", OFFER, None),
+    (["egg fried rice please", FREE_CHOICE], "Egg Fried Rice", "From which restaurant?", None),  # the dish itself
+    (["egg fried rice please", "My budget is 300 rupees.", FREE_CHOICE], "Gulab Jamun", OFFER, "egg fried rice"),
+    (["egg fried rice please", "up to you"], "Gulab Jamun", OFFER, "egg fried rice"),
+    (["egg fried rice please", "aap choose karo"], "Gulab Jamun", OFFER, "egg fried rice"),
+    (["egg fried rice please", "your choice"], "Veg Fried Rice", OFFER, None),
+    (["something spicy", FREE_CHOICE], "Gulab Jamun", "North Indian or Chinese?", None),  # no dish was named
+    ([FREE_CHOICE], "Gulab Jamun", "", None), ([], "Gulab Jamun", "", None),
+    (["egg fried rice please", "yes"], "Gulab Jamun", OFFER, None),  # as before: a yes is judged by the prompt
+])
+def test_a_free_choice_agrees_only_to_an_offered_dish(messages, dish, reply, wanted):
+    assert unoffered_choice(messages, dish, [], NAMES, reply) == wanted
+
+
+def test_a_named_dish_that_is_in_the_cart_leaves_the_choice_free():
+    texts = ["egg fried rice please", FREE_CHOICE]
+    assert unoffered_choice(texts, "Gulab Jamun", ["Egg Fried Rice"], NAMES, "Something sweet too?") is None
+
+
+def test_a_free_choice_is_no_yes_to_an_order():
+    assert is_clear_yes(FREE_CHOICE) is False
 
 
 RESULTS = [{"dishes": [{"name": "Dosa", "price": 286}, {"name": "Upma", "price": 100}], "restaurant": {"price_band": 3}},
