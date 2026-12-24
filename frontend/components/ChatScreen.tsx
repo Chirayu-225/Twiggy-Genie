@@ -9,6 +9,7 @@ import { decideScroll, distanceFromBottom } from "@/lib/scroll";
 import type { Cart, ConversationSummary, HistoryMessage, Order } from "@/lib/types";
 import { AppHeader } from "./AppHeader";
 import { CartPanel } from "./CartPanel";
+import { GroupShare, useGroupOrder } from "./GroupShare";
 import { Composer } from "./Composer";
 import { MessageList } from "./MessageList";
 import { OrderCard } from "./OrderCard";
@@ -170,6 +171,8 @@ export function ChatScreen() {
   const onCart = useCallback((cart: Cart) => dispatch({ type: "cart_loaded", cart }), []);
   const onOrder = useCallback((order: Order) => dispatch({ type: "order_updated", order }), []);
 
+  const group = useGroupOrder(onCart, state.order?.id ?? null);
+
   const sidebar = (
     <Sidebar
       conversations={conversations}
@@ -183,6 +186,7 @@ export function ChatScreen() {
   const side = (
     <div className="space-y-3 p-3">
       <CartPanel cart={state.cart} disabled={state.streaming} onChange={onCart} />
+      <GroupShare group={group} canShare={Boolean(state.cart?.item_count)} />
       {state.order && <OrderCard order={state.order} onChange={onOrder} />}
       <SuggestionsPanel disabled={state.streaming} onCart={onCart} />
     </div>

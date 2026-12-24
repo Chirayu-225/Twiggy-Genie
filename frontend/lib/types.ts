@@ -1,4 +1,13 @@
-export type CartLine = { dish_id: string; name: string; price: number; qty: number; line_total: number };
+export type AddedBy = { name: string; qty: number };
+
+export type CartLine = {
+  dish_id: string;
+  name: string;
+  price: number;
+  qty: number;
+  line_total: number;
+  added_by?: AddedBy[]; // group order: friends who added some of it
+};
 
 export type Cart = {
   restaurant_id: string | null;
@@ -34,6 +43,15 @@ export type Order = {
   eta_minutes: number;
   items: CartLine[];
   can_cancel: boolean;
+};
+
+/** What a friend sees with a share link. */
+export type GroupView = {
+  restaurant_name: string | null;
+  expires_at: string;
+  items: CartLine[];
+  total: number;
+  dishes: { id: string; name: string; price: number; veg_type: string; spice_level: number; allergens: string[] }[];
 };
 
 export type SuggestedDish = {

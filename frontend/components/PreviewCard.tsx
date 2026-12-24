@@ -1,6 +1,7 @@
 "use client";
 
 import { rupees } from "@/lib/api";
+import { whoAdded } from "@/lib/group";
 import type { Preview } from "@/lib/types";
 import { useNow } from "./useNow";
 
@@ -33,6 +34,9 @@ export function PreviewCard({
           <li key={item.dish_id} className="flex justify-between gap-2">
             <span>
               {item.qty} × {item.name}
+              {item.added_by && item.added_by.length > 0 && (
+                <span className="block text-xs text-stone-600">{whoAdded(item, "you")}</span>
+              )}
             </span>
             <span className="tabular-nums">{rupees(item.line_total)}</span>
           </li>

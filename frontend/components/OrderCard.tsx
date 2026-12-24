@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api, ApiError, rupees } from "@/lib/api";
+import { whoAdded } from "@/lib/group";
 import type { Order, OrderStatus } from "@/lib/types";
 
 const STEPS: OrderStatus[] = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
@@ -74,6 +75,9 @@ export function OrderCard({ order, onChange }: { order: Order; onChange: (order:
           <li key={item.dish_id} className="flex justify-between gap-2">
             <span>
               {item.qty} × {item.name}
+              {item.added_by && item.added_by.length > 0 && (
+                <span className="block text-xs text-stone-600">{whoAdded(item, "you")}</span>
+              )}
             </span>
             <span className="tabular-nums">{rupees(item.line_total)}</span>
           </li>

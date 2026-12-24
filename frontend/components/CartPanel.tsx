@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api, ApiError, rupees } from "@/lib/api";
+import { whoAdded } from "@/lib/group";
 import type { Cart } from "@/lib/types";
 
 /** The live cart. Buttons call the REST cart routes; the reply is the new cart. */
@@ -51,6 +52,7 @@ export function CartPanel({ cart, disabled, onChange }: { cart: Cart | null; dis
                   <span>{item.name}</span>
                   <span className="tabular-nums">{rupees(item.line_total)}</span>
                 </div>
+                {item.added_by && item.added_by.length > 0 && <p className="text-xs text-stone-600">{whoAdded(item, "you")}</p>}
                 <div className="mt-1 flex items-center gap-1">
                   <button
                     type="button"

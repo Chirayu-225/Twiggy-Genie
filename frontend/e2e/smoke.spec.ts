@@ -148,3 +148,33 @@ test("without browser support there are no voice buttons", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Speak", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Spoken replies/ })).toHaveCount(0);
 });
+
+test("a friend without an account adds a dish with the share link, and the host sees who", async ({ page, browser }) => {
+  await signUp(page, "host");
+  await page.getByLabel("Message to Genie").fill("Add a masala dosa please");
+  await page.getByRole("button", { name: "Send" }).click();
+  const share = page.locator("aside").getByRole("region", { name: "Group order" });
+  await share.getByRole("button", { name: "Make a share link" }).click();
+  const url = await share.getByLabel("Share link").inputValue();
+  expect(url).toMatch(/\/group#[\w-]{32}$/);
+
+  const friend = await (await browser.newContext()).newPage(); // no login here
+  const requests: string[] = [];
+  friend.on("request", (r) => requests.push(r.url()));
+  await friend.goto(url);
+  await expect(friend.getByRole("heading", { name: /Group order · Chaat Hub 1/ })).toBeVisible();
+  const menu = friend.getByRole("region", { name: "Dishes you can add" });
+  await expect(menu.getByRole("button", { name: /^Add/ }).first()).toBeDisabled(); // a name is needed
+  await friend.getByLabel("Your name").fill("Asha");
+  await menu.getByRole("button", { name: "Add Idli Sambar" }).first().click();
+  await expect(friend.getByRole("status")).toContainText("Added Idli Sambar");
+  await expect(friend.getByRole("region", { name: "Cart" })).toContainText("Added by: Asha 1");
+  await expect(friend.getByRole("button", { name: /order/i })).toHaveCount(0);
+  expect(requests.some((r) => r.includes(url.split("#")[1]))).toBe(false); // the token is in no request address
+
+  const cart = page.locator("aside").getByRole("region", { name: "Cart" });
+  await expect(cart).toContainText("Added by: Asha 1", { timeout: 8000 }); // the host page asks every 5 seconds
+  await share.getByRole("button", { name: "Close link" }).click();
+  await friend.reload();
+  await expect(friend.getByText("This link is not valid any more")).toBeVisible();
+});

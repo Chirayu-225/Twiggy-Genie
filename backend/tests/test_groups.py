@@ -90,8 +90,8 @@ def test_a_friend_sees_nothing_about_the_host(client, host):
 @pytest.mark.parametrize("profile, where", [
     ({"diet": "veg"}, [Dish.veg_type != "veg"]),
     ({"diet": "jain", "dish": None}, [Dish.jain_friendly.is_(False)]),
-    ({"allergens": ["gluten"]}, [Dish.allergens.any("gluten")]),
-    ({"allergens": ["dairy"], "dish": None}, [Dish.allergens.any("dairy")]),
+    ({"allergens": ["gluten"]}, [Dish.allergens.overlap(["gluten"])]),
+    ({"allergens": ["dairy"], "dish": None}, [Dish.allergens.overlap(["dairy"])]),
 ])
 def test_a_dish_that_the_host_cannot_have_is_refused_without_the_reason(client, host, profile, where):
     with SessionLocal() as session:  # a restaurant that has both a bad dish and a good one for this host
