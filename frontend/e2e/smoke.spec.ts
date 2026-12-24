@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("sign up, chat, see the tool trace and the cart update", async ({ page }) => {
   const email = `e2e-${Date.now()}@example.com`;
@@ -96,4 +96,55 @@ test("a suggested dish goes into the cart with one click", async ({ page }) => {
   await panel.getByRole("button", { name: /^Add/ }).first().click();
   await expect(panel.getByRole("status")).toContainText("Added");
   await expect(page.locator("aside").getByRole("region", { name: "Cart" }).getByRole("listitem")).toHaveCount(1);
+});
+
+/** A fake Web Speech API: it "hears" one sentence and records what is spoken. */
+const FAKE_SPEECH = `
+  window.spoken = [];
+  window.SpeechRecognition = class {
+    start() { window.recognition = this; }
+    stop() { this.onend?.(); }
+    abort() {}
+  };
+  window.hear = (text) => window.recognition.onresult({ results: { length: 1, 0: { length: 1, 0: { transcript: text } } } });
+  Object.defineProperty(window, "speechSynthesis", { value: { cancel() {}, speak(u) { window.spoken.push(u.text); } } });
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+`;
+
+async function signUp(page: Page, name: string) {
+  await page.goto("/login");
+  await page.getByRole("tab", { name: "Sign up" }).click();
+  await page.getByLabel("Email").fill(`e2e-${name}-${Date.now()}@example.com`);
+  await page.getByLabel("Password").fill("e2e-password-123");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/\/chat/);
+}
+
+test("speech fills the message box and waits for Send, and the reply is spoken", async ({ page }) => {
+  await page.addInitScript(FAKE_SPEECH);
+  await signUp(page, "voice");
+  await page.getByRole("button", { name: "Spoken replies: off" }).click();
+  const box = page.getByLabel("Message to Genie");
+  await box.fill("please");
+  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await page.evaluate(() => (window as unknown as { hear: (t: string) => void }).hear("add a masala dosa"));
+  await expect(box).toHaveValue("please add a masala dosa");
+  await expect(page.getByRole("list", { name: "Messages" })).toHaveCount(0); // nothing was sent
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Added one Mysore Masala Dosa to your cart.")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { spoken: string[] }).spoken)).toEqual([
+    "Added one Mysore Masala Dosa to your cart.",
+  ]);
+  await expect(box).toHaveValue("");
+});
+
+test("without browser support there are no voice buttons", async ({ page }) => {
+  await page.addInitScript(`
+    delete window.SpeechRecognition; delete window.webkitSpeechRecognition;
+    Object.defineProperty(window, "speechSynthesis", { value: undefined });
+  `);
+  await signUp(page, "novoice");
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Speak", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Spoken replies/ })).toHaveCount(0);
 });

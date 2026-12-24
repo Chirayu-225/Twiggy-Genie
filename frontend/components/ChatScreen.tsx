@@ -15,6 +15,7 @@ import { OrderCard } from "./OrderCard";
 import { PreviewCard } from "./PreviewCard";
 import { Sidebar } from "./Sidebar";
 import { SuggestionsPanel } from "./SuggestionsPanel";
+import { useSpokenReplies } from "./useVoice";
 
 const SUGGESTIONS = ["Veg biryani under 300", "Something spicy, no peanuts, in 30 minutes", "Show my last order"];
 
@@ -31,6 +32,18 @@ export function ChatScreen() {
   // Distance from the bottom at the last scroll event: where the user was before new content arrived.
   const lastDistance = useRef(0);
   const [hasNew, setHasNew] = useState(false);
+
+  // Read a new answer aloud when it is complete. Saved chats that are only opened stay silent.
+  const voice = useSpokenReplies();
+  const { speak } = voice;
+  const answering = useRef(false);
+  useEffect(() => {
+    if (answering.current && !state.streaming) {
+      const last = state.messages[state.messages.length - 1];
+      if (last?.role === "assistant" && !last.text.endsWith("(stopped)")) speak(last.text);
+    }
+    answering.current = state.streaming;
+  }, [state.streaming, state.messages, speak]);
 
   const loadConversations = useCallback(async () => {
     try {
@@ -103,6 +116,7 @@ export function ChatScreen() {
     const message = text.trim();
     if (!message || state.streaming) return;
     const isNew = state.conversationId === null;
+    voice.silence();
     lastDistance.current = 0; // the user's own message always scrolls to the bottom
     dispatch({ type: "send", text: message });
     const controller = new AbortController();
@@ -240,6 +254,16 @@ export function ChatScreen() {
             <Composer streaming={state.streaming} onSend={send} onStop={() => abort.current?.abort()} />
             <div className="mt-2 flex items-center justify-between text-xs text-stone-600">
               <span>{state.model ? `Answered by ${state.model}` : " "}</span>
+              {voice.supported && (
+                <button
+                  type="button"
+                  onClick={voice.toggle}
+                  aria-pressed={voice.on}
+                  className="ml-auto mr-2 rounded border border-stone-300 px-2 py-1 text-sm text-stone-800 aria-pressed:border-orange-700 aria-pressed:text-orange-800"
+                >
+                  Spoken replies: {voice.on ? "on" : "off"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setPanel(panel === "cart" ? "none" : "cart")}
