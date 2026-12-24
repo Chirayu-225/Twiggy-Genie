@@ -47,6 +47,9 @@ export function PreviewCard({
         <span className="tabular-nums">{rupees(preview.total)}</span>
       </div>
       <p className="text-sm text-stone-700">Delivery in about {preview.eta_minutes} minutes</p>
+      {preview.delivery_address && (
+        <p className="whitespace-pre-line break-words text-sm text-stone-700">Deliver to: {preview.delivery_address}</p>
+      )}
       {preview.warnings.length > 0 && (
         <ul className="mt-2 space-y-1 text-sm font-medium text-amber-900">
           {preview.warnings.map((w) => (

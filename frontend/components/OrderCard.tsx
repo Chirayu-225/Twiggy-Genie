@@ -85,6 +85,9 @@ export function OrderCard({ order, onChange }: { order: Order; onChange: (order:
         ))}
       </ul>
       <p className="mt-1 text-right font-semibold tabular-nums">{rupees(order.total)}</p>
+      {order.delivery_address && (
+        <p className="mt-1 whitespace-pre-line break-words text-sm text-stone-700">Deliver to: {order.delivery_address}</p>
+      )}
       {order.can_cancel && (
         <button
           type="button"

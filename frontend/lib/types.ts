@@ -28,6 +28,7 @@ export type Preview = {
   budget: number;
   budget_warning: string | null;
   requires_extra_confirmation: boolean;
+  delivery_address?: string | null;
   warnings: string[];
 };
 
@@ -43,6 +44,7 @@ export type Order = {
   eta_minutes: number;
   items: CartLine[];
   can_cancel: boolean;
+  delivery_address?: string | null;
 };
 
 /** What a friend sees with a share link. */

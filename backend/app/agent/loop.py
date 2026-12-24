@@ -69,6 +69,12 @@ INVENTED_PRICE_ANSWER = ("I could not confirm the prices for that, so I removed 
                          "Tell me a dish or a cuisine and I will search the menus.")
 
 
+def for_model(data: dict[str, Any]) -> dict[str, Any]:
+    """A tool result without the delivery address. The model does not need it, so the LLM provider does not get it.
+    The saved chat has the same form, because later turns send it to the model again. The UI events keep it."""
+    return {key: value for key, value in data.items() if key != "delivery_address"}
+
+
 def refusal(code: str, message: str) -> ToolOutcome:
     return ToolOutcome(True, {"code": code, "message": message})
 
@@ -262,7 +268,7 @@ class Agent:
         elif call.name in CART_RESULT_TOOLS and call.name != "view_cart":
             # The cart changed, so a dish refused as a substitute may now be a welcome extra.
             refused.difference_update({k for k in refused if k.startswith("add_to_cart")})
-        self.tool_data.append(outcome.data)
+        self.tool_data.append(for_model(outcome.data))
         self._update_state(call.name, args, outcome, turn, state)
         yield event("tool_result", id=call.id, name=call.name, summary=summarize(call.name, outcome),
                     is_error=outcome.is_error, code=outcome.code,
@@ -370,7 +376,7 @@ class Agent:
 
     async def _add_tool_message(self, messages: list[dict[str, Any]], call: ToolCall, outcome: ToolOutcome,
                                 turn: int) -> None:
-        payload = json.dumps(outcome.data, ensure_ascii=False)
+        payload = json.dumps(for_model(outcome.data), ensure_ascii=False)
         messages.append({"role": "tool", "tool_call_id": call.id, "content": data_block(call.name, payload)})
         await in_thread(store.add_message, self.conversation_id, turn, "tool", payload,
                         tool_call_id=call.id, tool_name=call.name)

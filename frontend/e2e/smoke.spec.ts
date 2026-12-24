@@ -140,6 +140,33 @@ async function signUp(page: Page, name: string) {
   await expect(page).toHaveURL(/\/chat/);
 }
 
+async function say(page: Page, text: string) {
+  const box = page.getByLabel("Message to Genie");
+  await box.fill(text);
+  await box.press("Enter");
+}
+
+test("the preview card and the order card show the address of the profile", async ({ page }) => {
+  await signUp(page, "address");
+  await say(page, "Add a masala dosa please");
+  await expect(page.getByText("Added one Mysore Masala Dosa to your cart.")).toBeVisible();
+  await say(page, "preview");
+  const preview = page.getByRole("region", { name: /Order preview/ });
+  await expect(preview).toContainText("No delivery address is saved. Please add it in Profile.");
+  await expect(preview).not.toContainText("Deliver to");
+
+  await page.goto("/profile");
+  await page.getByLabel("Delivery address").fill("12 MG Road, Bengaluru");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await page.goto("/chat");
+  await say(page, "preview");
+  await expect(preview).toContainText("Deliver to: 12 MG Road, Bengaluru");
+  await expect(preview).not.toContainText("No delivery address");
+  await preview.getByRole("button", { name: "Yes, place order" }).click();
+  await expect(page.locator("aside").getByRole("region", { name: /^Order #/ })).toContainText("Deliver to: 12 MG Road, Bengaluru");
+});
+
 test("speech fills the message box and waits for Send, and the reply is spoken", async ({ page }) => {
   await page.addInitScript(FAKE_SPEECH);
   await signUp(page, "voice");

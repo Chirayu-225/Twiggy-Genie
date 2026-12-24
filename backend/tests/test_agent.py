@@ -19,6 +19,7 @@ from app.config import settings
 from app.db import SessionLocal
 from app.main import app
 from app.models import ChatMessage, Conversation, Dish, LLMCall, Restaurant
+from app.services.orders import NO_ADDRESS
 
 DOSA, CHINESE = "D0001", "D0051"
 
@@ -205,7 +206,7 @@ def test_place_after_a_yes_in_a_new_turn_works(http, user):
     assert placed["status"] == "PLACED" and placed["items"][0]["dish_id"] == DOSA
     preview = [d for k, d in first if k == "tool_result" and d["name"] == "preview_order"][0]["data"]
     assert preview["total"] == 343 and preview["confirmation_id"]
-    assert preview["warnings"] == [] and preview["budget_warning"] is None
+    assert preview["warnings"] == [NO_ADDRESS] and preview["budget_warning"] is None
     assert [d for k, d in first if k == "tool_result" and d["name"] == "add_to_cart"][0]["data"] is None
     assert [k for k, _ in second].count("cart") == 1 and [d for k, d in second if k == "cart"][0]["items"] == []
     assert orders(http, h)[0]["status"] == "PLACED"
@@ -727,3 +728,28 @@ def test_real_prices_from_an_earlier_turn_are_fine(http, user):
     first = chat(http, h, "add a masala dosa")
     second = chat(http, h, "how much is it?", conversation_id(first))
     assert "text_reset" not in kinds(first) + kinds(second) and text(second) == "It costs ₹343."
+
+
+# ---------- the delivery address ----------
+
+def test_the_address_goes_to_the_ui_and_never_to_the_model(http, user):
+    h = user()
+    profile = http.get("/api/profile", headers=h).json() | {"address": "Flat 7, SECRET Towers"}
+    assert http.put("/api/profile", headers=h, json=profile).status_code == 200
+    llm = ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": DOSA})), use(("preview_order", {})), say("Shall I order it?"), place(), say("Ordered."),
+        lambda messages: use(("track_order", {"order_id": last_tool_data(messages, "place_order")["id"]})), say("On its way."),
+        lambda messages: use(("cancel_order", {"order_id": last_tool_data(messages, "place_order")["id"]})), say("Cancelled."),
+    ])
+    use_llms(llm)
+    events = chat(http, h, "Order a masala dosa")
+    cid = conversation_id(events)
+    for message in ("yes", "where is it?", "cancel it"):
+        events += chat(http, h, message, cid)
+    cards = {d["name"]: d["data"] for k, d in events if k == "tool_result" and d["data"]}
+    assert set(cards) == {"preview_order", "place_order", "track_order", "cancel_order"}
+    assert all(card["delivery_address"] == "Flat 7, SECRET Towers" for card in cards.values())
+    assert len(llm.seen) == 9 and "SECRET" not in json.dumps(llm.seen) and "delivery_address" not in json.dumps(llm.seen)
+    with SessionLocal() as session:
+        rows = session.scalars(select(ChatMessage).where(ChatMessage.conversation_id == cid)).all()
+    assert rows and not any("SECRET" in row.content for row in rows)

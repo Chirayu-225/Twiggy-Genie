@@ -22,6 +22,7 @@ from app.errors import CommerceError
 from app.main import app
 from app.models import Confirmation, Restaurant
 from app.services import orders as orders_service
+from app.services.orders import NO_ADDRESS
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 RESTAURANTS = json.loads((DATA / "restaurants.json").read_text(encoding="utf-8"))
@@ -306,11 +307,53 @@ def test_preview_contents(client, make_user):
     p = preview(client, h)
     assert p["total"] == 686 and p["restaurant_id"] == "R001" and p["budget"] == 500
     assert p["budget_warning"] and p["requires_extra_confirmation"] is True
-    assert p["warnings"] == ["Total ₹686 is above the budget of ₹500. A second yes is needed before the order."]
+    assert p["warnings"] == ["Total ₹686 is above the budget of ₹500. A second yes is needed before the order.", NO_ADDRESS]
     assert p["eta_minutes"] >= 10 and len(p["confirmation_id"]) >= 30
     expires = datetime.fromisoformat(p["expires_at"].replace("Z", "+00:00"))  # Python 3.10 cannot read "Z"
     assert expires == datetime(2026, 12, 22, 12, 10, tzinfo=timezone.utc)
     assert code(client.post("/api/orders/preview", headers=make_user())) == "CART_EMPTY"
+
+
+def set_address(client, h, address):
+    profile = client.get("/api/profile", headers=h).json() | {"address": address}
+    assert client.put("/api/profile", headers=h, json=profile).status_code == 200
+
+
+@pytest.mark.parametrize("address", [None, "", "  \n "])
+def test_no_address_gives_a_warning_and_no_block(client, make_user, address):
+    h = make_user()
+    set_address(client, h, address)
+    add(client, h, DOSA)
+    p = preview(client, h)
+    assert p["delivery_address"] is None and p["warnings"] == [NO_ADDRESS] and "Profile" in NO_ADDRESS
+    assert p["requires_extra_confirmation"] is False
+    order = place(client, h, p["confirmation_id"])
+    assert order.status_code == 201 and order.json()["delivery_address"] is None
+
+
+def test_the_order_uses_the_address_that_the_user_saw(client, make_user):
+    h = make_user()
+    set_address(client, h, " 12 MG Road\nBengaluru ")
+    add(client, h, DOSA)
+    p = preview(client, h)
+    assert p["delivery_address"] == "12 MG Road\nBengaluru" and p["warnings"] == []
+    set_address(client, h, "99 New Street")  # after the preview
+    placed = place(client, h, p["confirmation_id"]).json()
+    assert placed["delivery_address"] == "12 MG Road\nBengaluru"
+    assert client.get(f"/api/orders/{placed['id']}", headers=h).json()["delivery_address"] == "12 MG Road\nBengaluru"
+    assert client.get("/api/orders", headers=h).json()[0]["delivery_address"] == "12 MG Road\nBengaluru"
+    add(client, h, DOSA)
+    assert preview(client, h)["delivery_address"] == "99 New Street"
+
+
+def test_an_address_in_a_request_changes_nothing(client, make_user):
+    h = make_user()
+    set_address(client, h, "12 MG Road")
+    add(client, h, DOSA)
+    other = {"delivery_address": "1 Evil Street", "address": "1 Evil Street"}
+    p = client.post("/api/orders/preview", headers=h, json=other).json()
+    placed = client.post("/api/orders", headers=h, json={"confirmation_id": p["confirmation_id"]} | other).json()
+    assert p["delivery_address"] == placed["delivery_address"] == "12 MG Road"
 
 
 def test_place_order_clears_cart_and_stores_items(client, make_user):
@@ -477,7 +520,7 @@ def test_an_order_at_the_budget_needs_one_yes(client, make_user):
     h = make_user(budget=343)
     add(client, h, DOSA)
     p = preview(client, h)
-    assert p["requires_extra_confirmation"] is False and p["warnings"] == []
+    assert p["requires_extra_confirmation"] is False and p["warnings"] == [NO_ADDRESS]
     assert place(client, h, p["confirmation_id"]).status_code == 201
 
 

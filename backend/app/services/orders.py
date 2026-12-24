@@ -3,6 +3,9 @@
 Confirmation ids: preview_order makes one. It is random, single use, bound to the user and
 to the cart hash, and valid for 10 minutes. place_order checks it inside one transaction
 under row locks, re-runs every guardrail, and only then creates the order.
+
+The delivery address comes only from the profile. The preview stores it on the confirmation, and the order
+copies it from there, so the order uses the address that the user saw. No request can send an address.
 """
 
 import secrets
@@ -33,6 +36,7 @@ from app.services.groups import close_groups
 CONFIRMATION_TTL = timedelta(minutes=10)
 FLOW = ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED")
 CANCELLABLE = ("PLACED", "ACCEPTED")
+NO_ADDRESS = "No delivery address is saved. Please add it in Profile."
 
 
 class PreviewOut(BaseModel):
@@ -46,7 +50,8 @@ class PreviewOut(BaseModel):
     budget: int
     budget_warning: str | None
     requires_extra_confirmation: bool
-    warnings: list[str]  # budget and extra-confirmation notes, ready to show to the user
+    delivery_address: str | None  # from the profile
+    warnings: list[str]  # budget, extra-confirmation and address notes, ready to show to the user
     extra_confirmation_threshold: int = EXTRA_CONFIRMATION_THRESHOLD
 
 
@@ -60,6 +65,7 @@ class OrderOut(BaseModel):
     eta_minutes: int
     items: list[Line]
     can_cancel: bool
+    delivery_address: str | None
 
 
 @dataclass
@@ -118,12 +124,14 @@ def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
     lock_user(session, user)
     checked = _checked_cart(session, user)
     void_open_confirmations(session, user, now)
+    address = (checked.profile.address or "").strip() or None
     confirmation = Confirmation(
         id=secrets.token_urlsafe(24),
         user_id=user.id,
         cart_hash=checked.hash,
         total=checked.total,
         expires_at=now + CONFIRMATION_TTL,
+        delivery_address=address,
     )
     session.add(confirmation)
     session.commit()
@@ -140,7 +148,10 @@ def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
         budget=budget,
         budget_warning=budget_warning(checked.total, budget),
         requires_extra_confirmation=bool(reasons),
-        warnings=[f"{reason}. A second yes is needed before the order." for reason in reasons],
+        delivery_address=address,
+        # A missing address does not block the order: the test users of the eval token route have none.
+        warnings=[f"{reason}. A second yes is needed before the order." for reason in reasons]
+        + ([] if address else [NO_ADDRESS]),
     )
 
 
@@ -180,6 +191,7 @@ def place_order(
         status="PLACED",
         placed_at=now,
         eta_minutes=checked.eta_minutes,
+        delivery_address=confirmation.delivery_address,
     )
     session.add(order)
     session.flush()
@@ -215,6 +227,7 @@ def _order_out(session: Session, order: Order) -> OrderOut:
         items=[Line(dish_id=i.dish_id, name=i.name, price=i.price, qty=i.qty, line_total=i.price * i.qty,
                     added_by=i.added_by or []) for i in items],
         can_cancel=order.status in CANCELLABLE,
+        delivery_address=order.delivery_address,
     )
 
 

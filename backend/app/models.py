@@ -148,6 +148,7 @@ class Confirmation(Base):
     expires_at: Mapped[datetime]
     used_at: Mapped[datetime | None]
     voided_at: Mapped[datetime | None]  # set when the cart changes or a newer preview is made
+    delivery_address: Mapped[str | None]  # of the profile at the preview: the one that the user saw
 
 
 class Order(Base):
@@ -161,6 +162,7 @@ class Order(Base):
     status: Mapped[str] = mapped_column(server_default=text("'PLACED'"))
     placed_at: Mapped[datetime] = mapped_column(server_default=func.now())
     eta_minutes: Mapped[int]
+    delivery_address: Mapped[str | None]  # copied from the confirmation
 
 
 class OrderItem(Base):

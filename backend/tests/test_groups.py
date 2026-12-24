@@ -87,6 +87,22 @@ def test_a_friend_sees_nothing_about_the_host(client, host):
     assert all(d["veg_type"] == "veg" and "soy" not in d["allergens"] for d in seen["dishes"])
 
 
+def test_a_friend_never_sees_the_address(client, host):
+    h = host()
+    profile = client.get("/api/profile", headers=h).json() | {"address": "Flat 7, SECRET Towers"}
+    assert client.put("/api/profile", headers=h, json=profile).status_code == 200
+    link = share(client, h)
+    preview = client.post("/api/orders/preview", headers=h).json()
+    assert preview["delivery_address"] == "Flat 7, SECRET Towers"
+    answers = [client.get("/api/group", headers=link), add(client, link, DOSA), add(client, link, "D9999"),
+               client.get("/api/orders/preview", headers=link), client.get("/api/profile", headers=link)]
+    confirmation = client.post("/api/orders/preview", headers=h).json()["confirmation_id"]
+    assert client.post("/api/orders", headers=h, json={"confirmation_id": confirmation}).status_code == 201
+    answers.append(client.get("/api/group", headers=link))  # the link is closed now
+    assert [a.status_code for a in answers[:2]] == [200, 200]
+    assert not any("SECRET" in a.text or "address" in a.text for a in answers)
+
+
 @pytest.mark.parametrize("profile, where", [
     ({"diet": "veg"}, [Dish.veg_type != "veg"]),
     ({"diet": "jain", "dish": None}, [Dish.jain_friendly.is_(False)]),

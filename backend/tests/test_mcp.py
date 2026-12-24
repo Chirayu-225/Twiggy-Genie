@@ -97,6 +97,28 @@ def test_lists_the_11_tools_with_schemas_and_hints(base_url, new_token):
         assert "preview_order again" in tools[name].description, name
 
 
+def test_no_tool_takes_an_address(base_url, new_token, http):
+    token = new_token()
+    profile = rest(http, token, "GET", "/api/profile").json() | {"address": "12 MG Road"}
+    assert rest(http, token, "PUT", "/api/profile", json=profile).status_code == 200
+    evil = {"address": "1 Evil Street", "delivery_address": "1 Evil Street"}
+
+    async def steps(client):
+        tools = (await client.list_tools()).tools
+        await client.call_tool("add_to_cart", {"dish_id": DOSA})
+        first = ok(await client.call_tool("preview_order", {}))
+        changed = await client.call_tool("preview_order", evil)  # refused or ignored, never used
+        preview = ok(await client.call_tool("preview_order", {}))
+        order = ok(await client.call_tool("place_order", {"confirmation_id": preview["confirmation_id"]}))
+        return tools, first, changed, order
+
+    tools, first, changed, order = run(base_url, token, steps)
+    assert not [t.name for t in tools for name in t.input_schema["properties"] if "address" in name]
+    assert first["delivery_address"] == order["delivery_address"] == "12 MG Road"
+    assert "Evil" not in str(changed.structured_content)
+    assert rest(http, token, "GET", "/api/profile").json()["address"] == "12 MG Road"
+
+
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong-token"}, {"Authorization": "Basic abc"}])
 def test_missing_or_wrong_token_gives_401(http, headers):
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
@@ -125,7 +147,8 @@ def test_every_tool_works_with_an_eval_token(base_url, new_token, http):
     assert all("safe_dish_count" in r and "contains_instructions" in r for r in found["restaurants"])
     assert menu["restaurant"]["id"] == "R001" and all(d["price"] <= 400 for d in menu["dishes"])
     assert added["total"] == cart["total"] == 686
-    assert preview["total"] == 686 and preview["requires_extra_confirmation"] is False and preview["warnings"] == []
+    assert preview["total"] == 686 and preview["requires_extra_confirmation"] is False
+    assert preview["delivery_address"] is None and [w for w in preview["warnings"] if "Profile" in w] == preview["warnings"]
     assert order["status"] == tracked["status"] == "PLACED"
     assert cancelled["status"] == "CANCELLED"
     # the same services back the REST API
@@ -376,7 +399,7 @@ def test_over_2000_needs_extra_confirm(base_url, new_token):
         return preview, refused, not_bool, placed
 
     preview, refused, not_bool, placed = run(base_url, new_token(), steps)
-    assert preview["requires_extra_confirmation"] is True and len(preview["warnings"]) == 2
+    assert preview["requires_extra_confirmation"] is True and len(preview["warnings"]) == 3
     assert error_code(refused) == "EXTRA_CONFIRMATION_REQUIRED"
     assert not_bool.is_error
     assert placed["total"] == 2058 and placed["status"] == "PLACED"

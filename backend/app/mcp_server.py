@@ -232,9 +232,10 @@ async def view_cart() -> CartOut:
     annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False),
     description=(
         "Check the cart again and make a confirmation_id (valid 10 minutes, single use; a newer preview or any "
-        "cart change voids it). Show this summary to the user (items, total, eta, warnings) and wait for an "
+        "cart change voids it). Show this summary to the user (items, total, eta, delivery_address, warnings) and wait for an "
         "explicit yes before place_order. If requires_extra_confirmation is true (the total is above the user's "
         "budget or above 2000), say why and that a second yes is needed. "
+        "delivery_address comes from the user's profile; no tool can change it. "
         "Errors: CART_EMPTY, ALLERGEN_CONFLICT, DIET_CONFLICT, RESTAURANT_CLOSED -> tell the user and fix the cart."
     ),
 )

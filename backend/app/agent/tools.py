@@ -27,7 +27,7 @@ LLM_DESCRIPTIONS = {
     "add_to_cart": "Add a dish by dish id (never a name), qty 1-20. Adds to any qty already in the cart.",
     "view_cart": "The cart: items with dish ids, and total.",
     "preview_order": "Check the cart and get a confirmation_id (10 min, single use). Show the summary and wait "
-                     "for the user's yes.",
+                     "for the user's yes. The user's screen shows the delivery address; you do not get it.",
     "place_order": "Place the order with the confirmation_id from preview_order, only after the user said yes. "
                    "extra_confirm true only after a second yes, for a total above the budget or ₹2000.",
     "track_order": "Status and ETA of one of the user's orders.",
