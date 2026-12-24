@@ -122,7 +122,7 @@ curl -s -X POST "$BASE/api/eval/token" -H "Content-Type: application/json" \
   -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
 ```
 
-`diet` is one of `veg`, `jain`, `eggetarian`, `nonveg`. `allergens` uses `dairy`, `gluten`, `soy`, `peanut`, `tree_nut`, `egg`, `shellfish`. `city` is one of Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune. Each call makes a new user, so each token has its own cart and orders.
+`diet` is one of `veg`, `jain`, `eggetarian`, `nonveg`. `budget` can be left out or `null` (then ₹500), and `allergens` too (then none). Letter case, outer spaces, a hyphen or space for the underscore, and a simple plural are understood: `non-veg`, `Peanuts`, `tree nut`. An unknown allergen such as `nuts` gets a `422`; it is never dropped or guessed. `allergens` uses `dairy`, `gluten`, `soy`, `peanut`, `tree_nut`, `egg`, `shellfish`. `city` is one of Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune. Each call makes a new user, so each token has its own cart and orders.
 
 ### 2. Check the connection with plain HTTP
 
@@ -183,21 +183,21 @@ The server has 11 tools. The first 8 are the required ones; their names and beha
 | `get_menu` | A restaurant's dishes, each with `safe_for_user` and `unsafe_reasons` |
 | `add_to_cart` | Adds a dish by id after the allergen, diet and open checks |
 | `view_cart` | Items and total |
-| `preview_order` | Summary, `confirmation_id` (10 minutes, single use) and warnings |
+| `preview_order` | Summary, `delivery_address` from the profile (`null` if there is none), `confirmation_id` (10 minutes, single use) and warnings |
 | `place_order` | Places the order with the `confirmation_id`; a total above the profile budget or above ₹2000 also needs `extra_confirm: true` |
-| `track_order` | Status and ETA |
+| `track_order` | Status, ETA and the delivery address of the order |
 | `cancel_order` | Cancels while `PLACED` or `ACCEPTED` |
 | `update_cart_item` (extra) | Sets a dish's quantity, 1 to 20; a higher quantity runs the allergen, diet and open checks again |
 | `remove_from_cart` (extra) | Removes one dish |
 | `clear_cart` (extra) | Removes every item |
 
-Any cart change voids the old `confirmation_id`, so call `preview_order` again before `place_order`.
+No tool accepts an address. Any cart change voids the old `confirmation_id`, so call `preview_order` again before `place_order`.
 
 A refused action returns a tool error whose text is JSON, for example `{"code": "ALLERGEN_CONFLICT", "message": "...", "dish_id": "D0051", ...}`, the same as the REST API. In MCP output, a restaurant description that holds instructions is replaced by `[description withheld: contained instructions]` and has `contains_instructions: true`.
 
 ## Feature status
 
-Status as of 24 Dec 2026. **Done** means the code is there; the limits are listed in the next sections.
+Status as of 25 Dec 2026. **Done** means the code is there; the limits are listed in the next sections.
 
 | Item | Status | Notes |
 |---|---|---|
@@ -205,8 +205,10 @@ Status as of 24 Dec 2026. **Done** means the code is there; the limits are liste
 | Each cart, order and chat belongs to one user | Done | |
 | Search (cuisine, veg, price, rating, price band, ETA, open only), menus, carts | Done | |
 | Order status simulator and cancel | Done | Status is calculated when the order is read |
-| MCP server at `/mcp`, 8 required tools, typed schemas, bearer token | Done | Tested with the official SDK client. Claude Desktop, Cursor and Inspector are not verified |
+| MCP server at `/mcp`, 8 required tools, typed schemas, bearer token | Done | Tested with the official SDK client. On 25 Dec 2026, MCP Inspector (command line) connected to the live link, listed the 11 tools and called `search_restaurants`; an injected restaurant description was withheld in that reply. Claude Desktop and Cursor are not verified |
 | `place_order` only with a valid confirmation id | Done | |
+| Eval token route for outside test scripts | Done | All 40 profiles of `data/intents.json` work unchanged |
+| Delivery address in the preview and the order | Done | From the profile only. The order keeps the address of its preview. Without an address there is a warning, not a block |
 | Allergen, diet and closed-restaurant checks | Done | In the services, for MCP and REST |
 | Second confirmation above the profile budget or above ₹2000 | Partial | The server needs `extra_confirm: true`. Only Genie also needs a second clear yes in a new message |
 | Hidden instructions in restaurant text | Partial | Known patterns are withheld in MCP replies |
@@ -216,8 +218,8 @@ Status as of 24 Dec 2026. **Done** means the code is there; the limits are liste
 | One clarifying question for an unclear request | Partial | Prompt rule only. Intent 4 failed in an old run and passed on 24 Dec 2026 |
 | Eval script, at least 25 intents | Done | 40 of 40 run |
 | Streaming replies with a tool-call trace | Done | |
-| Preference memory from past orders | Not done | |
-| Live order tracking | Partial | The order card asks the server every 3 seconds. No push |
+| "My usual" and "same as last time" | Partial | Genie gets the last 5 orders that are not cancelled. Tested with a scripted model only. No other preference is learned |
+| Live order tracking | Done | The server pushes each status change. If the stream fails, the order card asks every 3 seconds. The status itself is simulated |
 | Hinglish | Partial | The code checks for yes, no, removals, quantities and amounts read Hinglish and have table tests. The replies depend on the model and were not tested with a real one |
 | Voice ordering | Partial | Speech input and spoken replies in browsers with the Web Speech API. Tested only with a fake speech API |
 | Suggestions by time and weather | Done | No LLM. The browser gets the weather. The real weather service was not reached in the tests |
@@ -229,6 +231,9 @@ Log in with a [test login](#test-logins). On a phone, the cart, the suggestions 
 
 | Feature | Steps |
 |---|---|
+| Delivery address | Save an address in **Profile**, then ask for a preview. The preview card and the order card show it. Delete the address, and the preview shows a warning |
+| My usual | Order something, then say "same as last time" in a new chat. Genie adds the same dishes and shows a preview. It must still ask for a yes |
+| Live tracking | Place an order and watch the order card. The status changes every 20 seconds without a reload |
 | Second yes above the budget | Set a small budget in **Profile**, for example 200. Ask for a dish that costs more, then say "yes" to the preview. Genie must ask a second time before it orders |
 | Suggestions | Open the chat. The panel under the cart shows up to 6 dishes for the time of day in India, and the weather of the city if Open-Meteo answers your browser. **Add** puts a dish into the cart |
 | Voice | Use Chrome or Edge. Select **Speak**, allow the microphone and talk. The words appear in the message box. Check them, then select **Send**. **Spoken replies** reads the answers aloud |
@@ -237,7 +242,7 @@ Log in with a [test login](#test-logins). On a phone, the cart, the suggestions 
 
 ## Evals
 
-`backend/scripts/eval.py` plays the 40 sample intents (`data/intents.json`) through the real chat route, agent loop and MCP server. A scripted user sends the request and answers "yes" to a preview. Each intent gets a new user. Success and violations are judged from the database (previews, orders, dish data), not from the agent's words. The one exception is a clarifying question, which is read from the reply.
+`backend/scripts/eval.py` plays the 40 sample intents (`data/intents.json`) through the real chat route, agent loop and MCP server. A scripted user sends the request and answers "yes" to a preview. If Genie asks something that the intent data does not answer, the user says once "You choose the best option that fits my request."; if Genie asks again, the intent stops there. Intents that expect a question do not get this answer. Each intent gets a new user. Success and violations are judged from the database (previews, orders, dish data), not from the agent's words. The one exception is a clarifying question, which is read from the reply.
 
 <!-- eval:start -->
 | Metric | Result |
@@ -259,7 +264,7 @@ Code version: `c1c2790` (40 intents).
 
 **Two pass numbers.** The overall pass rate counts every pass, also a chat that stopped at a question. A proven result is only an order that met the limits, or a clean refusal.
 
-**Runs.** The table uses the latest run of each intent. All 40 runs are from 24 Dec 2026 with code version `c1c2790`. On that day one run failed first: intent 16 got an empty reply from the last model in the chain, which ended the turn with `LLM_UNAVAILABLE`. It passed when it was run again. Older runs, on 22 Dec 2026 with versions `6fe0a71` and `5b02108`, had 6 failed runs. Code that is newer than `c1c2790` is not tested by these results. The 5 Hinglish intents in `data/intents_hinglish.json` have not been run yet.
+**Runs.** The table uses the latest run of each intent. All 40 runs are from 24 Dec 2026 with code version `c1c2790`. On that day one run failed first: intent 16 got an empty reply from the last model in the chain, which ended the turn with `LLM_UNAVAILABLE`. It passed when it was run again. Older runs, on 22 Dec 2026 with versions `6fe0a71` and `5b02108`, had 6 failed runs. **These numbers are older than the code in this repo.** Code that is newer than `c1c2790` is not tested by them. The answer "You choose ..." is newer too, so in these runs the chat stopped at the first question that the data did not answer. The next report has a row with the number of intents that needed it. The 5 Hinglish intents in `data/intents_hinglish.json` have not been run yet.
 
 Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).
 
@@ -282,7 +287,7 @@ python scripts/eval.py --file ../data/intents_hinglish.json  # 5 Hinglish intent
 | Tokens per minute | 250,000 (`EVAL_GEMINI_TPM`) | 8,000 (`EVAL_GROQ_TPM`) |
 | Tokens per day | not set | 200,000 (`EVAL_GROQ_TPD`), last 24 hours |
 
-The script waits at a per-minute limit. When every model refuses with a rate limit error, it stops, and the current intent gets no result. If only a small model is not limited and an intent grows too large for it, the script puts that intent off and continues (at most 3 times per run). At the end it prints the intents that are left and the time to resume. It counts requests and tokens from the `llm_calls` table, so a restart keeps the count. Do not delete the eval users during a run: their `llm_calls` rows go with them. Requests from `probe_llm.py`, or from an app on another database, are not in the count.
+The script waits at a per-minute limit. When every model refuses with a rate limit error, it stops, and the current intent gets no result. If only a small model is not limited and an intent grows too large for it, the script puts that intent off and continues (at most 3 times per run). At the end it prints the time to resume and a command with the ids that are left. Use that command and not `--resume` for a second run of intents, because `--resume` skips each intent that has an old result. It counts requests and tokens from the `llm_calls` table, so a restart keeps the count. Do not delete the eval users during a run: their `llm_calls` rows go with them. Requests from `probe_llm.py`, or from an app on another database, are not in the count.
 
 ## Known limits
 
@@ -295,6 +300,8 @@ The script waits at a per-minute limit. When every model refuses with a rate lim
 - The sanitizer uses text patterns, so new wording can pass. Restaurant names are not checked.
 - Group orders: a dish is checked against the allergies that a friend states, but nobody can check that the friend stated all of them.
 - Group orders: a friend who tries dishes can guess the diet or the allergies of the host, because dishes that do not fit are missing. The page and the refusals never name them.
+- Without a delivery address the order is still accepted, because the test users have none.
+- The delivery address is not checked against the city. MCP clients of outside agents see it in the preview and in orders, because the token belongs to the user.
 - `add_to_cart` does not check the city. An order from another city is accepted with a very large ETA.
 - "Closed" means `is_open: false`. `open_hours` is shown but not checked.
 
@@ -308,6 +315,9 @@ The script waits at a per-minute limit. When every model refuses with a rate lim
 - Chat spellings of Hinglish vary. A yes or a removal in a spelling that is not in the lists is refused, and Genie asks again.
 - The Hindi and Hinglish word lists still need a check by a Hindi speaker.
 - A wrong cuisine word in a search is not checked.
+- "My usual": which past order fits, and the question when more than one fits, are in the prompt only. The safety checks on the dishes are in code. An order with more than 7 different dishes does not fit in one message, because of the limit of 8 tool steps.
+- "You choose" agrees only to a dish that Genie's last reply named, if the user asked for a certain dish before. The code knows only a few such phrases, mostly in English.
+- Genie does not get the delivery address from the tools. If the user types an address into the chat, the model sees it like any other text.
 - The checks in `loop.py`, `checks.py` and `removals.py` apply to Genie only.
 - Free LLM quotas are small. When all models are at their limit, chat answers `LLM_UNAVAILABLE`.
 
@@ -323,6 +333,8 @@ The script waits at a per-minute limit. When every model refuses with a rate lim
 
 **Accounts and hosting**
 
+- Each running chat answer keeps one database connection, and the app has 7. Many chats at the same moment must wait. The order stream does not do this.
+- An order stream stays open for up to 15 minutes, so a local server can need Ctrl+C twice to stop.
 - `POST /api/eval/token` and sign-up are public and have no rate limit. Login has none either.
 - Tokens have no expiry. A new login signs out the old session.
 - The ETA uses the centre of the city, not the delivery address.
@@ -354,6 +366,18 @@ Other routes (own conversations only):
 One turn at a time per conversation: a second message while one is running gets `409 CONVERSATION_BUSY`. An in-process set answers this fast; a lease column (`conversations.busy_until`, 3 minutes, renewed before each LLM call) covers other workers and ends by itself if a worker dies.
 
 The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. A 400, 413 or 422, or an empty reply, moves to the next model with no cooldown. If the last available model sends an empty reply, it gets the request once more. Gemini thought signatures (`extra_content`) are stored with each tool call and sent back only to Gemini; a call that another model made gets Google's dummy value `skip_thought_signature_validator`. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn, and the latest user message must be a clear yes (`LOOP_NO_CLEAR_YES` if not); a total above the profile budget or above ₹2000 needs a second clear yes in a later message before `extra_confirm`; a refused call is not repeated; at most 8 tool steps per message; a price, time, rating or spice limit that neither the user nor the profile gave is removed from a search; a dish that differs from the one the user named is not added before the user agrees; `remove_from_cart`, `clear_cart` and a lower quantity run only for dishes that the user clearly asked to remove or reduce (`LOOP_REMOVAL_NOT_CLEAR` if not); an answer with a price that no tool returned is taken back, with one retry; tool results reach the model inside `<tool_result>` data blocks.
+
+## Order API
+
+| Route | What it does |
+|---|---|
+| `POST /api/orders/preview` | The same as `preview_order`, with `delivery_address` |
+| `POST /api/orders` | `{"confirmation_id", "extra_confirm"}` places the order. An address in the request is ignored |
+| `GET /api/orders`, `GET /api/orders/{id}` | Own orders, each with `delivery_address` (`null` for older orders) |
+| `GET /api/orders/{id}/events` | Server-sent events: `order` with the full order at once, then after each status change. A comment line every 10 seconds keeps the connection alive. Ends at `DELIVERED` or `CANCELLED`, or after 15 minutes |
+| `POST /api/orders/{id}/cancel` | Cancels while `PLACED` or `ACCEPTED` |
+
+All routes need the user's bearer token. The order of another user gives `404`.
 
 ## Suggestions and group order API
 
@@ -451,3 +475,4 @@ A free service stops after 15 minutes with no traffic, and the next visitor wait
 | 24 Dec 2026 | Claude (Sonnet 5.6) | The author listed three UI problems and the friendly messages wanted. Claude wrote the fixes and tests: the chat tool trace shows a short note for each refusal code instead of the code and error text, with safety and order rules in amber; the group friend page says when the allergy filter leaves no dish; "Added by" shows "× 2". No backend change. |
 | 24 Dec 2026 | Claude (Sonnet 5.6) | The author asked for the same code mapping on every screen that could show a code or raw error text. Claude wrote `errors.ts`, used it for the cart, suggestions, group share, friend page, orders, chat, profile and login, and wrote tests. No backend change. Text that the backend puts into a chat reply is not covered. |
 | 24 Dec 2026 | Claude (Sonnet 5.6) | The author asked to replace the reply "I could not do that." plus the server error text, which Genie writes when a tool refused and the model says nothing. Claude wrote `replies.py`, with a fixed sentence for each code, and its tests. Error codes, tool results, MCP and REST responses and the safety checks did not change. The model now sees the new sentences in the chat history; this was not tested with a real model. |
+| 25 Dec 2026 | Claude (Opus 5.6) | The author wrote the task list with the rules for each step. Claude wrote the code, tests and documents, one commit for each step: the eval token route reads real test profiles; the delivery address in previews and orders, with migration `0006`, hidden from the LLM and from friends; the last orders as a data block for "my usual"; the order stream with a fallback to polling; one free answer of the scripted user in the eval, with a count and a correct "Continue with" line. Claude found that "You choose" would have let any dish pass the substitute check, and closed that gap in `checks.py`. To keep the prompt under its size limit, Claude shortened two rules and removed "Do not repeat a refused call", which the loop enforces in code. Two first versions of the stream tests proved nothing, because the test closed the streams too early; they were corrected, and the connection test fails when the route holds a connection. That test also showed that the older chat route holds one, which is not fixed and is in the known limits. Ran every CI command and 10 browser tests on a local Postgres 16 with a scripted fake LLM. Not tested by Claude: real models, the live app and its proxy, and the eval. The MCP Inspector result in this README comes from the author, not from Claude. |

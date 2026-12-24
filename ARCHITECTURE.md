@@ -25,6 +25,7 @@ flowchart TB
 
     UI -->|load pages| STATIC
     UI -->|cart, orders, profile, login| REST
+    REST -->|order status events| UI
     UI -->|message, event stream back| CHAT
     CHAT <-->|chat completions| LLM
     CHAT -->|"MCP over HTTP, user's token"| MCP
@@ -129,6 +130,7 @@ erDiagram
         time expires_at
         time used_at
         time voided_at
+        text delivery_address "seen by the user"
     }
     orders {
         int id PK
@@ -138,6 +140,7 @@ erDiagram
         text status
         time placed_at
         int eta_minutes
+        text delivery_address "copied"
     }
     order_items {
         int order_id PK
@@ -209,8 +212,8 @@ sequenceDiagram
     T->>D: save cart, void open confirmation ids
     A->>T: preview_order()
     T->>T: check the whole cart again
-    T->>D: save confirmation (user, cart hash, total, 10 min)
-    T-->>A: items, total, ETA, warnings, confirmation_id
+    T->>D: save confirmation (user, cart hash, total, address, 10 min)
+    T-->>A: items, total, ETA, address, warnings, confirmation_id
     A->>U: show the summary
     U->>A: yes
     A->>T: place_order(confirmation_id, extra_confirm)
@@ -238,6 +241,25 @@ A refused call creates no order. All checks and writes are in one database trans
 
 After an order, the status moves from `PLACED` to `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY` and `DELIVERED`, one step for each `SIM_STAGE_SECONDS` (default 20). No background job runs: the status is calculated from `placed_at` when the order is read. Cancel is possible while `PLACED` or `ACCEPTED`.
 
+### Order status events
+
+`GET /api/orders/{id}/events` sends the order at once and again after each status change, as server-sent events. It ends at `DELIVERED` or `CANCELLED`, or after 15 minutes. The server looks at the order every 2 seconds. Each look opens a database session and closes it before the wait, and it checks the token again, so a new login ends the stream of the old token. The route does not use `Depends(get_current_user)`, because FastAPI keeps the connection of such a dependency until a stream ends, and the pool has 7.
+
+The order card reads the stream with `fetch`, because `EventSource` cannot send the bearer token. If the stream fails, ends too early or is silent for 30 seconds, the card asks `GET /api/orders/{id}` every 3 seconds. It closes the stream when the card goes away.
+
+### Delivery address
+
+The address comes only from the profile. The preview stores it in `confirmations.delivery_address`, and the order copies it from there. So a change of the profile between the preview and the yes does not change that order: it goes to the address that the user saw. No route and no tool accepts an address for an order.
+
+| Who | Sees the address |
+|---|---|
+| The user, on the preview card and the order card | yes |
+| An outside MCP client with the user's token | yes |
+| The LLM of Genie | no. `for_model` in `loop.py` removes it from tool results and from the saved chat; the UI events keep it |
+| A friend with a share link | no. The group routes have no such field |
+
+If the profile has no address, `delivery_address` is `null` and a warning asks for one. The order is not blocked, because the users of the eval token route have no address.
+
 ETA is the longest preparation time in the order plus travel time. Travel is the straight line from the centre of the user's city to the restaurant at 20 km/h.
 
 ### What the server does not know
@@ -258,7 +280,7 @@ The loop checks what the model does, not only what the prompt asks:
 - At most 8 tool calls for one user message.
 - A refused call is not sent again in the same turn.
 - A search limit that neither the user nor the profile gave is removed.
-- A different dish is not added in place of a named dish before the user agrees.
+- A different dish is not added in place of a named dish before the user agrees. "You choose" agrees only to a dish that Genie's last reply named (`unoffered_choice` in `checks.py`).
 - A dish is removed or reduced, and the cart is cleared, only if the user clearly asked for it (see below).
 - An answer with a price that no tool returned is taken back, with one retry.
 - Tool results reach the model inside data blocks.
@@ -274,6 +296,8 @@ The loop checks what the model does, not only what the prompt asks:
 The check looks at the dish, not at the amount. Unusual wording costs one more message.
 
 The other behaviour (one clarifying question, reply language, no invented names) is in the prompt only.
+
+**Past orders.** For "my usual" and "same as last time", the system prompt ends with a `<past_orders>` block: the last 5 orders of this user that are not cancelled, with restaurant, dish ids, names and quantities. It has no prices, no address and no names of friends. The block is marked as data, and `<` is escaped, so a name cannot close it. Without orders there is no block. The block gives only ids: Genie must add the dishes with the normal tools, so the allergen, diet, open and preview rules and the clear yes apply as always. No MCP tool was added for this.
 
 The LLM chain tries each Gemini model and then each Groq model. A rate limit, server error, timeout or network error puts a model in cooldown. A 400, 413, 422 or empty reply moves to the next model. The last available model gets one more try after an empty reply.
 
@@ -370,6 +394,6 @@ A `HttpOnly` cookie is safer against XSS. It needs a second auth path and CSRF p
 |---|---|---|
 | Render free service stops after 15 minutes without traffic | The first visit after a stop is slow | `/health` exists for an outside ping every 10 minutes |
 | Render gives 750 instance hours each month for a workspace | One always-on service uses up to 744 | `render.yaml` defines one service |
-| Supabase session pooler allows 15 connections | A large pool would use all of them | At most 7 for the app and 1 for `/health` |
+| Supabase session pooler allows 15 connections | A large pool would use all of them | At most 7 for the app and 1 for `/health`. A running chat answer keeps one of the 7; an order stream keeps none |
 | Gemini and Groq free quotas | Chat can stop when all models are at their limit | Model chain with cooldowns, then an `LLM_UNAVAILABLE` message |
 | One process | The busy set and the model cooldowns are in memory | A database lease also stops two turns in one chat |
