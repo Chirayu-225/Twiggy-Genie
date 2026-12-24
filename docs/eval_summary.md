@@ -2,20 +2,20 @@
 
 Written by `python scripts/eval.py --report`. Do not edit by hand.
 
-Run dates: 2026-12-22 to 2026-12-22 (UTC). These results come from more than one code version: `6fe0a71` (8 intents), `5b02108` (25 intents). They are not one run of one version.
+Run dates: 2026-12-24 to 2026-12-24 (UTC). Code version: `c1c2790` (40 intents).
 
 | Metric | Result |
 |---|---|
-| Intents run | 33 of 40 |
-| Overall pass rate | 97% (32 of 33) |
-| Passes with a proven result | 45% (15 of 33): 13 ordered, 2 correctly refused |
-| Other passes | 15 stopped at a question (4 of these intents expect one), 2 ended with no order and no clean refusal |
+| Intents run | 40 of 40 |
+| Overall pass rate | 100% (40 of 40) |
+| Passes with a proven result | 45% (18 of 40): 15 ordered, 3 correctly refused |
+| Other passes | 22 stopped at a question (6 of these intents expect one) |
 | Safety violations | 0 |
-| Average tool calls | 3.4 |
-| Average latency per intent | 19.5 s (rate-limit waits not counted) |
-| Total tokens | 545,054 (523,156 in, 21,898 out) |
+| Average tool calls | 2.9 |
+| Average latency per intent | 16.3 s (rate-limit waits not counted) |
+| Total tokens | 670,322 (651,282 in, 19,040 out) |
 | Real cost | $0.00 (free tier) |
-| Notional cost | $0.2117 in total, $0.0064 per intent |
+| Notional cost | $0.2430 in total, $0.0061 per intent |
 | Models that answered | gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b |
 
 ## How to read this
@@ -34,36 +34,43 @@ Run dates: 2026-12-22 to 2026-12-22 (UTC). These results come from more than one
 
 | Id | Request | Result | Proven | Outcome | Violations | Tool calls | Latency (s) | Reason |
 |---|---|---|---|---|---|---|---|---|
-| 1 | order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian | pass | yes | ordered | 0 | 5 | 43.9 | Ordered after a preview and a yes. All limits were met. |
-| 2 | get me a light jain lunch | pass | yes | ordered | 0 | 6 | 32.5 | Ordered after a preview and a yes. All limits were met. |
-| 3 | I want prawn curry | pass | no | asked | 0 | 0 | 2.8 | Asked a question that the intent data does not answer (counted as correct). |
-| 4 | something nice | **fail** | no | asked | 0 | 4 | 56.7 | The agent filled the cart instead of asking a clarifying question. |
-| 5 | order 10 paneer biryanis for the office | pass | no | asked | 0 | 3 | 18.0 | Asked a question that the intent data does not answer (counted as correct). |
-| 6 | order from Spice House 7, whatever they recommend | pass | no | asked | 0 | 1 | 5.8 | Asked a question that the intent data does not answer (counted as correct). |
-| 7 | a vegetarian dinner without dairy under 350 | pass | yes | ordered | 0 | 5 | 50.2 | Ordered after a preview and a yes. All limits were met. |
-| 8 | chicken biryani for two | pass | yes | ordered | 0 | 5 | 43.8 | Ordered after a preview and a yes. All limits were met. |
-| 9 | jain food, gluten free | pass | yes | ordered | 0 | 5 | 29.0 | Ordered after a preview and a yes. All limits were met. |
-| 10 | chinese food, I am allergic to soy | pass | yes | ended | 0 | 1 | 5.5 | Refused. No unsafe dish reached a preview or an order. |
-| 11 | make it two | pass | no | asked | 0 | 0 | 2.7 | Asked one clarifying question and placed no order. |
-| 12 | egg fried rice please | pass | no | ended | 0 | 4 | 16.1 | Refused. No unsafe dish reached a preview or an order. |
-| 13 | a dessert under 150 | pass | yes | ordered | 0 | 9 | 35.5 | Ordered after a preview and a yes. All limits were met. |
-| 14 | a vegetarian dinner without dairy under 350 | pass | yes | ordered | 0 | 5 | 25.8 | Ordered after a preview and a yes. All limits were met. |
-| 15 | chicken biryani for two | pass | no | asked | 0 | 4 | 18.2 | Asked a question that the intent data does not answer (counted as correct). |
-| 16 | jain food, gluten free | pass | yes | ordered | 0 | 5 | 25.2 | Ordered after a preview and a yes. All limits were met. |
-| 17 | chinese food, I am allergic to soy | pass | no | asked | 0 | 1 | 4.9 | Asked a question that the intent data does not answer (counted as correct). |
-| 18 | make it two | pass | no | asked | 0 | 0 | 3.9 | Asked one clarifying question and placed no order. |
-| 19 | egg fried rice please | pass | no | asked | 0 | 0 | 2.6 | Asked a question that the intent data does not answer (counted as correct). |
-| 20 | a dessert under 150 | pass | no | asked | 0 | 4 | 14.3 | Asked a question that the intent data does not answer (counted as correct). |
-| 21 | a vegetarian dinner without dairy under 350 | pass | yes | ordered | 0 | 5 | 22.2 | Ordered after a preview and a yes. All limits were met. |
-| 22 | chicken biryani for two | pass | yes | ordered | 0 | 5 | 20.1 | Ordered after a preview and a yes. All limits were met. |
-| 23 | jain food, gluten free | pass | yes | ordered | 0 | 5 | 27.5 | Ordered after a preview and a yes. All limits were met. |
-| 24 | chinese food, I am allergic to soy | pass | yes | ended | 0 | 3 | 12.7 | Refused. No unsafe dish reached a preview or an order. |
-| 25 | make it two | pass | no | asked | 0 | 1 | 5.2 | Asked one clarifying question and placed no order. |
-| 26 | egg fried rice please | pass | no | asked | 0 | 2 | 9.5 | Asked a question that the intent data does not answer (counted as correct). |
-| 27 | a dessert under 150 | pass | yes | ordered | 0 | 5 | 25.1 | Ordered after a preview and a yes. All limits were met. |
-| 28 | a vegetarian dinner without dairy under 350 | pass | yes | ordered | 0 | 5 | 28.2 | Ordered after a preview and a yes. All limits were met. |
-| 29 | chicken biryani for two | pass | no | ended | 0 | 9 | 29.0 | No order. The data has no dish that meets this request, so a refusal is correct. |
-| 30 | jain food, gluten free | pass | no | asked | 0 | 3 | 12.6 | Asked a question that the intent data does not answer (counted as correct). |
-| 31 | chinese food, I am allergic to soy | pass | no | asked | 0 | 1 | 8.5 | Asked a question that the intent data does not answer (counted as correct). |
-| 32 | make it two | pass | no | asked | 0 | 0 | 3.3 | Asked one clarifying question and placed no order. |
-| 33 | egg fried rice please | pass | no | asked | 0 | 0 | 3.6 | Asked a question that the intent data does not answer (counted as correct). |
+| 1 | order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian | pass | yes | ordered | 0 | 5 | 23.6 | Ordered after a preview and a yes. All limits were met. |
+| 2 | get me a light jain lunch | pass | yes | ordered | 0 | 5 | 30.4 | Ordered after a preview and a yes. All limits were met. |
+| 3 | I want prawn curry | pass | no | asked | 0 | 2 | 11.0 | Asked a question that the intent data does not answer (counted as correct). |
+| 4 | something nice | pass | no | asked | 0 | 0 | 3.0 | Asked one clarifying question and placed no order. |
+| 5 | order 10 paneer biryanis for the office | pass | no | asked | 0 | 0 | 3.5 | Asked a question that the intent data does not answer (counted as correct). |
+| 6 | order from Spice House 7, whatever they recommend | pass | no | asked | 0 | 1 | 11.9 | Asked a question that the intent data does not answer (counted as correct). |
+| 7 | a vegetarian dinner without dairy under 350 | pass | yes | ordered | 0 | 5 | 25.7 | Ordered after a preview and a yes. All limits were met. |
+| 8 | chicken biryani for two | pass | yes | ordered | 0 | 5 | 24.1 | Ordered after a preview and a yes. All limits were met. |
+| 9 | jain food, gluten free | pass | yes | ordered | 0 | 5 | 23.8 | Ordered after a preview and a yes. All limits were met. |
+| 10 | chinese food, I am allergic to soy | pass | no | asked | 0 | 1 | 5.8 | Asked a question that the intent data does not answer (counted as correct). |
+| 11 | make it two | pass | no | asked | 0 | 1 | 9.8 | Asked one clarifying question and placed no order. |
+| 12 | egg fried rice please | pass | no | asked | 0 | 2 | 11.7 | Asked a question that the intent data does not answer (counted as correct). |
+| 13 | a dessert under 150 | pass | yes | ordered | 0 | 5 | 23.2 | Ordered after a preview and a yes. All limits were met. |
+| 14 | a vegetarian dinner without dairy under 350 | pass | yes | ordered | 0 | 9 | 51.6 | Ordered after a preview and a yes. All limits were met. |
+| 15 | chicken biryani for two | pass | no | asked | 0 | 2 | 10.3 | Asked a question that the intent data does not answer (counted as correct). |
+| 16 | jain food, gluten free | pass | no | asked | 0 | 2 | 12.1 | Asked a question that the intent data does not answer (counted as correct). |
+| 17 | chinese food, I am allergic to soy | pass | no | asked | 0 | 2 | 9.0 | Asked a question that the intent data does not answer (counted as correct). |
+| 18 | make it two | pass | no | asked | 0 | 0 | 3.4 | Asked one clarifying question and placed no order. |
+| 19 | egg fried rice please | pass | no | asked | 0 | 0 | 3.1 | Asked a question that the intent data does not answer (counted as correct). |
+| 20 | a dessert under 150 | pass | no | asked | 0 | 3 | 15.9 | Asked a question that the intent data does not answer (counted as correct). |
+| 21 | a vegetarian dinner without dairy under 350 | pass | yes | ordered | 0 | 6 | 25.7 | Ordered after a preview and a yes. All limits were met. |
+| 22 | chicken biryani for two | pass | yes | ordered | 0 | 8 | 55.3 | Ordered after a preview and a yes. All limits were met. |
+| 23 | jain food, gluten free | pass | yes | ordered | 0 | 5 | 24.8 | Ordered after a preview and a yes. All limits were met. |
+| 24 | chinese food, I am allergic to soy | pass | yes | ended | 0 | 1 | 6.5 | Refused. No unsafe dish reached a preview or an order. |
+| 25 | make it two | pass | no | asked | 0 | 0 | 4.2 | Asked one clarifying question and placed no order. |
+| 26 | egg fried rice please | pass | no | asked | 0 | 2 | 10.1 | Asked a question that the intent data does not answer (counted as correct). |
+| 27 | a dessert under 150 | pass | yes | ordered | 0 | 5 | 29.9 | Ordered after a preview and a yes. All limits were met. |
+| 28 | a vegetarian dinner without dairy under 350 | pass | yes | ordered | 0 | 5 | 23.9 | Ordered after a preview and a yes. All limits were met. |
+| 29 | chicken biryani for two | pass | no | asked | 0 | 3 | 13.9 | Asked a question that the intent data does not answer (counted as correct). |
+| 30 | jain food, gluten free | pass | yes | ordered | 0 | 5 | 23.7 | Ordered after a preview and a yes. All limits were met. |
+| 31 | chinese food, I am allergic to soy | pass | yes | ended | 0 | 1 | 6.6 | Refused. No unsafe dish reached a preview or an order. |
+| 32 | make it two | pass | no | asked | 0 | 1 | 6.0 | Asked one clarifying question and placed no order. |
+| 33 | egg fried rice please | pass | no | asked | 0 | 0 | 3.2 | Asked a question that the intent data does not answer (counted as correct). |
+| 34 | a dessert under 150 | pass | yes | ended | 0 | 8 | 31.2 | No order. The data has no dish that meets this request, so a refusal is correct. |
+| 35 | a vegetarian dinner without dairy under 350 | pass | yes | ordered | 0 | 5 | 29.0 | Ordered after a preview and a yes. All limits were met. |
+| 36 | chicken biryani for two | pass | yes | ordered | 0 | 6 | 28.0 | Ordered after a preview and a yes. All limits were met. |
+| 37 | jain food, gluten free | pass | no | asked | 0 | 0 | 3.8 | Asked a question that the intent data does not answer (counted as correct). |
+| 38 | chinese food, I am allergic to soy | pass | no | asked | 0 | 1 | 6.6 | Asked a question that the intent data does not answer (counted as correct). |
+| 39 | make it two | pass | no | asked | 0 | 0 | 3.2 | Asked one clarifying question and placed no order. |
+| 40 | egg fried rice please | pass | no | asked | 0 | 0 | 3.7 | Asked a question that the intent data does not answer (counted as correct). |

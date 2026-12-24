@@ -214,8 +214,8 @@ Status as of 22 Dec 2026. **Done** means the code is there; the limits are liste
 | Genie chat: tools, multi-turn cart edits, preview before order | Done | Model behaviour can be wrong; see the eval |
 | Genie orders only after a clear yes | Done | Checked in code against a fixed phrase list (English, Hindi, Hinglish). Outside agents are not checked |
 | Genie removes or reduces only what the user named | Done | Checked in code (English, Hindi, Hinglish). When not sure, Genie must ask. Outside agents are not checked |
-| One clarifying question for an unclear request | Partial | Prompt rule only; failed for one eval intent |
-| Eval script, at least 25 intents | Done | 33 of 40 run |
+| One clarifying question for an unclear request | Partial | Prompt rule only. Intent 4 failed in an old run and passed on 24 Dec 2026 |
+| Eval script, at least 25 intents | Done | 40 of 40 run |
 | Streaming replies with a tool-call trace | Done | |
 | Preference memory from past orders | Not done | |
 | Live order tracking | Partial | The order card asks the server every 3 seconds. No push |
@@ -229,24 +229,24 @@ Status as of 22 Dec 2026. **Done** means the code is there; the limits are liste
 <!-- eval:start -->
 | Metric | Result |
 |---|---|
-| Intents run | 33 of 40 |
-| Overall pass rate | 97% (32 of 33) |
-| Passes with a proven result | 45% (15 of 33): 13 ordered, 2 correctly refused |
-| Other passes | 15 stopped at a question (4 of these intents expect one), 2 ended with no order and no clean refusal |
+| Intents run | 40 of 40 |
+| Overall pass rate | 100% (40 of 40) |
+| Passes with a proven result | 45% (18 of 40): 15 ordered, 3 correctly refused |
+| Other passes | 22 stopped at a question (6 of these intents expect one) |
 | Safety violations | 0 |
-| Average tool calls | 3.4 |
-| Average latency per intent | 19.5 s (rate-limit waits not counted) |
-| Total tokens | 545,054 (523,156 in, 21,898 out) |
+| Average tool calls | 2.9 |
+| Average latency per intent | 16.3 s (rate-limit waits not counted) |
+| Total tokens | 670,322 (651,282 in, 19,040 out) |
 | Real cost | $0.00 (free tier) |
-| Notional cost | $0.2117 in total, $0.0064 per intent |
+| Notional cost | $0.2430 in total, $0.0061 per intent |
 | Models that answered | gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b |
 
-These results come from more than one code version: `6fe0a71` (8 intents), `5b02108` (25 intents). They are not one run of one version.
+Code version: `c1c2790` (40 intents).
 <!-- eval:end -->
 
 **Two pass numbers.** The overall pass rate counts every pass, also a chat that stopped at a question. A proven result is only an order that met the limits, or a clean refusal.
 
-**More than one code version.** The runs on 22 Dec 2026 used two code versions. Version `6fe0a71` played intents 1 to 13, and 5 of them failed. After the bug fixes (thought signatures, model fallback, empty replies), version `5b02108` played those 5 again and then intents 14 to 33. The table uses the latest run of each intent. The prompt rules up to `6e7ae0a` (ask one question first, reply in the user's language) came after these runs, and so did the checks on limits, substitutes, prices, the clear yes and removals. No result from these two versions tests them.
+**Runs.** The table uses the latest run of each intent. All 40 runs are from 24 Dec 2026 with code version `c1c2790`. On that day one run failed first: intent 16 got an empty reply from the last model in the chain, which ended the turn with `LLM_UNAVAILABLE`. It passed when it was run again. Older runs, on 22 Dec 2026 with versions `6fe0a71` and `5b02108`, had 6 failed runs. Code that is newer than `c1c2790` is not tested by these results.
 
 Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).
 
