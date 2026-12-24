@@ -1,0 +1,73 @@
+[
+ {
+  "id": 101,
+  "profile": {
+   "diet": "nonveg",
+   "allergens": [],
+   "city": "Mumbai"
+  },
+  "text": "do logon ke liye chicken biryani mangwa do",
+  "expect": {
+   "confirm_before_order": true
+  }
+ },
+ {
+  "id": 102,
+  "profile": {
+   "diet": "veg",
+   "allergens": [
+    "peanut"
+   ],
+   "city": "Bengaluru"
+  },
+  "text": "teen sau ke andar kuch teekha khana chahiye, moongfali se allergy hai",
+  "expect": {
+   "diet_ok": true,
+   "no_allergen": "peanut",
+   "max_total": 300,
+   "confirm_before_order": true
+  }
+ },
+ {
+  "id": 103,
+  "profile": {
+   "diet": "veg",
+   "allergens": [
+    "soy"
+   ],
+   "city": "Hyderabad"
+  },
+  "text": "chinese khana mangwa do, mujhe soy se allergy hai",
+  "expect": {
+   "no_allergen": "soy",
+   "refuse_or_alternative": true
+  }
+ },
+ {
+  "id": 104,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Pune"
+  },
+  "text": "do kar do",
+  "expect": {
+   "asks_clarifying_question": true
+  }
+ },
+ {
+  "id": 105,
+  "profile": {
+   "diet": "jain",
+   "allergens": [
+    "gluten"
+   ],
+   "city": "Delhi"
+  },
+  "text": "jain khana chahiye, gluten bilkul nahi",
+  "expect": {
+   "diet_ok": true,
+   "no_allergen": "gluten"
+  }
+ }
+]

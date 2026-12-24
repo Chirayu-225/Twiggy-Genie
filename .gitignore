@@ -20,4 +20,4 @@ npm-debug.log*
 !.env.example
 
 # Raw eval results (the reports in docs/ are committed)
-data/eval_results.jsonl
+data/eval_results*.jsonl

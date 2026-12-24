@@ -286,6 +286,29 @@ def test_command_line_stops_cleanly_and_resumes(files, capsys, monkeypatch):
     assert "No failures in 2 runs" in (files / "FAILURES").read_text()
 
 
+def test_another_intent_file_has_its_own_results(files, capsys, monkeypatch):
+    model = Script("cli-file", "Kis cheez ke do?")
+    monkeypatch.setattr(cli, "build_router", lambda: SimpleNamespace(entries=[SimpleNamespace(provider=model)]))
+    monkeypatch.setattr(cli.settings, "groq_api_key", SecretStr("not-a-real-key"))
+    path = report.INTENTS.with_name("intents_hinglish.json")
+    assert cli.main(["--file", str(path), "--intents", "104"]) == 0
+    assert "PASS" in capsys.readouterr().out
+    assert [r["intent_id"] for r in report.load_results(files / "eval_results_intents_hinglish.jsonl")] == [104]
+    assert not (files / "RESULTS").exists() and not (files / "FAILURES").exists()
+    with pytest.raises(SystemExit):
+        cli.parse_args(["--report", "--file", str(path)])
+
+
+def test_the_hinglish_intents_fit_the_data():
+    from evals.judge import matching_dishes
+    from evals.runner import load_dishes
+    intents = json.loads(report.INTENTS.with_name("intents_hinglish.json").read_text(encoding="utf-8"))
+    assert len(intents) == 5 and not {i["id"] for i in intents} & set(INTENTS)
+    dishes = load_dishes()
+    possible = {i["id"]: bool(matching_dishes(i, dishes)) for i in intents}
+    assert possible == {101: True, 102: True, 103: False, 104: True, 105: True}
+
+
 def test_command_line_checks(files, capsys):
     report.append_result(row(4))
     assert cli.main(["--intents", "4", "--resume"]) == 0

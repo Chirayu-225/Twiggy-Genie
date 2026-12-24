@@ -5,6 +5,7 @@ Run from the backend folder:
     python scripts/eval.py --resume             # all intents that have no result yet
     python scripts/eval.py --intents 1,5,11     # these intents (again)
     python scripts/eval.py --resume --max-calls 30
+    python scripts/eval.py --file ../data/intents_hinglish.json   # another intent file, with its own results
     python scripts/eval.py --report             # write the summary, the failure log and the README table
 
 Needs DATABASE_URL (migrated and seeded) and the LLM keys in .env. No server has to run: the
@@ -42,8 +43,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--limit", type=positive, help="play at most N intents")
     parser.add_argument("--resume", action="store_true", help="skip intents that already have a result")
     parser.add_argument("--max-calls", type=positive, help="stop after N LLM requests in this run")
+    parser.add_argument("--file", type=Path, help="play this intent file. The results go to their own file in data/, and the "
+                        "reports and the README do not change")
     parser.add_argument("--report", action="store_true", help="write the reports; plays nothing")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.report and args.file:
+        parser.error("--report works only for the main intent file")
+    return args
 
 
 def code_version() -> str:
@@ -63,8 +69,9 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")  # a Windows console may not know the rupee sign
     args = parse_args(argv)
-    intents = json.loads(report.INTENTS.read_text(encoding="utf-8"))
-    rows = report.load_results()
+    intents = json.loads((args.file or report.INTENTS).read_text(encoding="utf-8"))
+    results = report.RESULTS.with_name(f"eval_results_{args.file.stem}.jsonl") if args.file else report.RESULTS
+    rows = report.load_results(results)
 
     if args.report:
         report.write_reports(rows, len(intents))
@@ -94,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     left = [i["id"] for i in chosen]
 
     def save(result: dict) -> None:
-        report.append_result(result)
+        report.append_result(result, results)
         left.remove(result["intent_id"])
 
     try:
@@ -102,7 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nStopped by the user. The current intent is not saved.")
     finally:
-        report.write(report.FAILURES, report.failures_markdown(report.load_results()))
+        if not args.file:
+            report.write(report.FAILURES, report.failures_markdown(report.load_results(results)))
 
     print(f"\nFinished {len(chosen) - len(left)} of {len(chosen)} chosen intents with {router.calls_made} LLM requests.")
     if left:
@@ -112,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         if resume_at:
             print(f"Resume after {resume_at.astimezone():%d %b %Y %H:%M} (local time).")
         print(f"{len(left)} left: {','.join(map(str, left))}. Continue with: python scripts/eval.py --resume")
-    print("Next: python scripts/eval.py --report")
+    print(f"Results: {results}" if args.file else "Next: python scripts/eval.py --report")
     return 1 if router.stop and router.stop.kind in ("auth", "unavailable") else 0
 
 
