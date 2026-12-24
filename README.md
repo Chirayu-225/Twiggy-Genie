@@ -58,7 +58,7 @@ uvicorn app.main:app --port 8000   # UI, API and MCP at http://localhost:8000
 
 Checks: `npm test` (vitest), `npm run lint`, `npm run typecheck`.
 
-Browser smoke test (Playwright): it starts `backend/tests/e2e_server.py`, the real app with a scripted fake LLM, so no LLM key is used. It signs up a new user, so point `DATABASE_URL` at a test database, not Supabase.
+Browser tests (Playwright): they start `backend/tests/e2e_server.py`, the real app with a scripted fake LLM, so no LLM key is used. They sign up new users, so point `DATABASE_URL` at a test database, not Supabase.
 
 ```powershell
 cd frontend
@@ -184,7 +184,7 @@ The server has 11 tools. The first 8 are the required ones; their names and beha
 | `add_to_cart` | Adds a dish by id after the allergen, diet and open checks |
 | `view_cart` | Items and total |
 | `preview_order` | Summary, `confirmation_id` (10 minutes, single use) and warnings |
-| `place_order` | Places the order with the `confirmation_id`; above ₹2000 also needs `extra_confirm: true` |
+| `place_order` | Places the order with the `confirmation_id`; a total above the profile budget or above ₹2000 also needs `extra_confirm: true` |
 | `track_order` | Status and ETA |
 | `cancel_order` | Cancels while `PLACED` or `ACCEPTED` |
 | `update_cart_item` (extra) | Sets a dish's quantity, 1 to 20; a higher quantity runs the allergen, diet and open checks again |
@@ -197,7 +197,7 @@ A refused action returns a tool error whose text is JSON, for example `{"code": 
 
 ## Feature status
 
-Status as of 22 Dec 2026. **Done** means the code is there; the limits are listed in the next sections.
+Status as of 24 Dec 2026. **Done** means the code is there; the limits are listed in the next sections.
 
 | Item | Status | Notes |
 |---|---|---|
@@ -208,9 +208,8 @@ Status as of 22 Dec 2026. **Done** means the code is there; the limits are liste
 | MCP server at `/mcp`, 8 required tools, typed schemas, bearer token | Done | Tested with the official SDK client. Claude Desktop, Cursor and Inspector are not verified |
 | `place_order` only with a valid confirmation id | Done | |
 | Allergen, diet and closed-restaurant checks | Done | In the services, for MCP and REST |
-| Second confirmation above ₹2000 | Partial | The server needs `extra_confirm: true`. Only Genie also needs a second clear yes in a new message |
+| Second confirmation above the profile budget or above ₹2000 | Partial | The server needs `extra_confirm: true`. Only Genie also needs a second clear yes in a new message |
 | Hidden instructions in restaurant text | Partial | Known patterns are withheld in MCP replies |
-| Budget | Partial | A warning in the preview, not a block |
 | Genie chat: tools, multi-turn cart edits, preview before order | Done | Model behaviour can be wrong; see the eval |
 | Genie orders only after a clear yes | Done | Checked in code against a fixed phrase list (English, Hindi, Hinglish). Outside agents are not checked |
 | Genie removes or reduces only what the user named | Done | Checked in code (English, Hindi, Hinglish). When not sure, Genie must ask. Outside agents are not checked |
@@ -219,8 +218,22 @@ Status as of 22 Dec 2026. **Done** means the code is there; the limits are liste
 | Streaming replies with a tool-call trace | Done | |
 | Preference memory from past orders | Not done | |
 | Live order tracking | Partial | The order card asks the server every 3 seconds. No push |
-| Hinglish | Partial | Prompt rule only, not tested with a real model |
-| Voice ordering, group orders, suggestions by time or weather | Not done | |
+| Hinglish | Partial | The code checks for yes, no, removals, quantities and amounts read Hinglish and have table tests. The replies depend on the model and were not tested with a real one |
+| Voice ordering | Partial | Speech input and spoken replies in browsers with the Web Speech API. Tested only with a fake speech API |
+| Suggestions by time and weather | Done | No LLM. The real weather service was not reached in the tests |
+| Group orders with a share link | Done | Friends can add dishes, not remove them |
+
+## How to try the new features
+
+Log in with a [test login](#test-logins). On a phone, the cart, the suggestions and the group order are behind the **Cart** button.
+
+| Feature | Steps |
+|---|---|
+| Second yes above the budget | Set a small budget in **Profile**, for example 200. Ask for a dish that costs more, then say "yes" to the preview. Genie must ask a second time before it orders |
+| Suggestions | Open the chat. The panel under the cart shows up to 6 dishes for the time of day in India, and the weather of the city if Open-Meteo answers. **Add** puts a dish into the cart |
+| Voice | Use Chrome or Edge. Select **Speak**, allow the microphone and talk. The words appear in the message box. Check them, then select **Send**. **Spoken replies** reads the answers aloud |
+| Hinglish | Try "do masala dosa add karo", "ek kar do", "dosa hata do", then "nahi" and "haan, order kar do" at a preview |
+| Group order | Add a dish, then select **Make a share link** and open the link in a private window. Enter a name and add a dish. The cart of the host shows who added it within 5 seconds |
 
 ## Evals
 
@@ -246,7 +259,7 @@ Code version: `c1c2790` (40 intents).
 
 **Two pass numbers.** The overall pass rate counts every pass, also a chat that stopped at a question. A proven result is only an order that met the limits, or a clean refusal.
 
-**Runs.** The table uses the latest run of each intent. All 40 runs are from 24 Dec 2026 with code version `c1c2790`. On that day one run failed first: intent 16 got an empty reply from the last model in the chain, which ended the turn with `LLM_UNAVAILABLE`. It passed when it was run again. Older runs, on 22 Dec 2026 with versions `6fe0a71` and `5b02108`, had 6 failed runs. Code that is newer than `c1c2790` is not tested by these results.
+**Runs.** The table uses the latest run of each intent. All 40 runs are from 24 Dec 2026 with code version `c1c2790`. On that day one run failed first: intent 16 got an empty reply from the last model in the chain, which ended the turn with `LLM_UNAVAILABLE`. It passed when it was run again. Older runs, on 22 Dec 2026 with versions `6fe0a71` and `5b02108`, had 6 failed runs. Code that is newer than `c1c2790` is not tested by these results. The 5 Hinglish intents in `data/intents_hinglish.json` have not been run yet.
 
 Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).
 
@@ -258,6 +271,7 @@ python scripts/eval.py --resume                # every intent that has no result
 python scripts/eval.py --intents 5,11          # only these, again
 python scripts/eval.py --resume --max-calls 30 # stop after 30 LLM requests
 python scripts/eval.py --report                # write the summary, the failure log and the table
+python scripts/eval.py --file ../data/intents_hinglish.json  # 5 Hinglish intents, with their own results file
 ```
 
 **Free-tier limits.** The real cost is 0. The notional cost uses `EVAL_PRICE_IN` and `EVAL_PRICE_OUT` (USD per 1M tokens; the defaults 0.30 and 2.50 are the paid price of `gemini-3.5-flash-lite`) for every model.
@@ -277,8 +291,10 @@ The script waits at a per-minute limit. When every model refuses with a rate lim
 - The MCP server cannot know that a person said yes. An outside agent can preview and place an order without a question.
 - Genie places an order only if the latest message is a clear yes from a fixed phrase list. A yes in other words, or only "ok" or "theek hai", is refused and Genie must ask again.
 - The yes check reads the message, not the question before it. If Genie asked about something else and the model then calls `place_order`, a "yes" can place the order of an open preview.
-- The budget does not block an order.
+- The budget does not block an order. It asks for a second yes. An outside agent can send `extra_confirm: true` without a question.
 - The sanitizer uses text patterns, so new wording can pass. Restaurant names are not checked.
+- Group orders: a dish is checked against the allergies that a friend states, but nobody can check that the friend stated all of them.
+- Group orders: a friend who tries dishes can guess the diet or the allergies of the host, because dishes that do not fit are missing. The page and the refusals never name them.
 - `add_to_cart` does not check the city. An order from another city is accepted with a very large ETA.
 - "Closed" means `is_open: false`. `open_hours` is shown but not checked.
 
@@ -289,9 +305,20 @@ The script waits at a per-minute limit. When every model refuses with a rate lim
 - A part of a dish name counts as that dish: "remove the sambar" can remove Idli Sambar.
 - The removal check looks at the dish, not at the amount: for "remove one biryani" with three in the cart, the model can still remove all three.
 - The refusal tells the model to say what is in the cart and to ask. The code does not check that the model does this.
+- Chat spellings of Hinglish vary. A yes or a removal in a spelling that is not in the lists is refused, and Genie asks again.
+- The Hindi and Hinglish word lists still need a check by a Hindi speaker.
 - A wrong cuisine word in a search is not checked.
 - The checks in `loop.py`, `checks.py` and `removals.py` apply to Genie only.
 - Free LLM quotas are small. When all models are at their limit, chat answers `LLM_UNAVAILABLE`.
+
+**Voice, suggestions and group orders**
+
+- Speech recognition comes from the browser. Chrome can send the audio to a Google service. Firefox has no speech input, so the button is hidden there.
+- Suggestions sort by fixed rules: cuisine and spice level against the time and the weather. They do not learn from past orders.
+- A dish from the suggestions can be from another restaurant than the cart. Then the cart refuses it.
+- Anyone with the share link can add dishes for 2 hours, until the host closes it, makes a new one or orders. The limits are 30 items and 120 requests per minute for each link.
+- A friend cannot remove a dish. The host can.
+- The share link is shown only once, because only a hash is stored. After a page reload the host must make a new link to see one.
 
 **Accounts and hosting**
 
@@ -325,7 +352,19 @@ Other routes (own conversations only):
 
 One turn at a time per conversation: a second message while one is running gets `409 CONVERSATION_BUSY`. An in-process set answers this fast; a lease column (`conversations.busy_until`, 3 minutes, renewed before each LLM call) covers other workers and ends by itself if a worker dies.
 
-The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. A 400, 413 or 422, or an empty reply, moves to the next model with no cooldown. Gemini thought signatures (`extra_content`) are stored with each tool call and sent back only to Gemini; a call that another model made gets Google's dummy value `skip_thought_signature_validator`. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn, and the latest user message must be a clear yes (`LOOP_NO_CLEAR_YES` if not); totals above ₹2000 need a second clear yes in a later message before `extra_confirm`; a refused call is not repeated; at most 8 tool steps per message; a price, time, rating or spice limit that neither the user nor the profile gave is removed from a search; a dish that differs from the one the user named is not added before the user agrees; `remove_from_cart`, `clear_cart` and a lower quantity run only for dishes that the user clearly asked to remove or reduce (`LOOP_REMOVAL_NOT_CLEAR` if not); an answer with a price that no tool returned is taken back, with one retry; tool results reach the model inside `<tool_result>` data blocks.
+The agent calls the 11 MCP tools over HTTP with the user's own token (`MCP_INTERNAL_URL`). The LLM is a chain of models: every model in `GEMINI_MODELS`, then every model in `GROQ_MODELS`. A model that returns 429, 5xx or times out (8 s to connect, 45 s to the first byte) cools down (retry-after, else 60 s, at most 15 minutes) and the next model answers at once. A 404 removes a model until restart. A 400, 413 or 422, or an empty reply, moves to the next model with no cooldown. If the last available model sends an empty reply, it gets the request once more. Gemini thought signatures (`extra_content`) are stored with each tool call and sent back only to Gemini; a call that another model made gets Google's dummy value `skip_thought_signature_validator`. When every model is cooling down, the reply is an `LLM_UNAVAILABLE` error at once. `done.usage.model` names the model that answered. Genie sends the model short tool descriptions; the MCP server still publishes the full ones. Rules in code: `place_order` needs a confirmation id from a preview in an earlier user turn, and the latest user message must be a clear yes (`LOOP_NO_CLEAR_YES` if not); a total above the profile budget or above ₹2000 needs a second clear yes in a later message before `extra_confirm`; a refused call is not repeated; at most 8 tool steps per message; a price, time, rating or spice limit that neither the user nor the profile gave is removed from a search; a dish that differs from the one the user named is not added before the user agrees; `remove_from_cart`, `clear_cart` and a lower quantity run only for dishes that the user clearly asked to remove or reduce (`LOOP_REMOVAL_NOT_CLEAR` if not); an answer with a price that no tool returned is taken back, with one retry; tool results reach the model inside `<tool_result>` data blocks.
+
+## Suggestions and group order API
+
+| Route | Who | What it does |
+|---|---|---|
+| `GET /api/suggestions` | user token | Up to 6 safe dishes, the meal, and the weather or `null` |
+| `POST /api/group-order` | host, user token | Makes a share token. Needs a cart. Closes an older link |
+| `GET`, `DELETE /api/group-order` | host, user token | Shows if a link is open, or closes it |
+| `GET /api/group` | friend, header `X-Group-Token` | The cart with names, and the dishes that can be added |
+| `POST /api/group/items` | friend, header `X-Group-Token` | `{"dish_id", "qty", "name", "allergens"}` adds a dish |
+
+The share token opens no other route and no MCP tool. In the link it stands after `#`, so the browser does not send it with the page request.
 
 ## Deploy
 
@@ -406,3 +445,4 @@ A free service stops after 15 minutes with no traffic, and the next visitor wait
 | 22 Dec 2026 | Claude (Sonnet 5.6) | Wrote `ARCHITECTURE.md` and reorganised this README: live link, setup, test logins, MCP steps, a feature status table and known limits. Checked the statements against the code, rendered the Mermaid diagrams, and got `ok` from the live `/health`. No application code changed. Not tested by Claude: the test logins and MCP on the live link. |
 | 22 Dec 2026 | Claude (Opus 5.6) | Fixed a safety gap that the documents listed as a known limit; the author asked for the fix and set the rules: the Genie loop placed an order after any new message, also after "no". Wrote `is_clear_yes` in `checks.py` (an allow list, so unknown words are refused), used it in `loop.py` for the first and the second confirmation, and wrote table tests and chat tests with a scripted fake LLM. The 12 new chat test cases fail on the old loop. Ran the full backend suite on a temporary local Postgres: 618 passed, 1 skipped (the live LLM test). Claude chose the phrase list itself; it still needs a check by a Hindi speaker. No real LLM was called, so how real models react to the refusal is not known. The MCP server was not changed. |
 | 22 Dec 2026 | Claude (Opus 5.6) | Fixed a bug that the author found on the live app: "yes but remove the raita" removed the only dish in the cart, a biryani. Cause: the loop sent each removal to the server without a check of the user's words, and the server sees only a dish id. The refusal text of the previous fix, also written by Claude, told the model to change the cart and probably made this more likely; the live transcript was not read, so that part is not proven. Wrote `removals.py`, used it in `loop.py`, corrected that refusal text, and wrote table tests and chat tests with a scripted fake LLM. 15 of the new chat test cases fail on the old loop. A first version needed 17 seconds for a very long message; a limit of 60 words fixed it. Ran the full backend suite on a temporary local Postgres: 863 passed, 1 skipped (the live LLM test). Claude chose the Hindi and Hinglish words; they still need a check by a Hindi speaker. No real LLM was called. The MCP server was not changed. |
+| 24 Dec 2026 | Claude (Opus 5.6) | The author wrote the task list and ran the eval (40 intents). Claude wrote the code, tests and documents for it, each feature on its own branch: the eval stops when every model is rate limited; a second confirmation above the profile budget in the service layer; one more try for the last model after an empty reply; suggestions by time and weather with fixed rules; voice input and spoken replies; group orders with a share link and migration `0005`. Tried about 200 Hinglish messages against the code checks and found two unsafe readings: "ek aur" (one more) allowed a lower quantity, and "biryani theek hai, paneer hata do" allowed the removal of the biryani. Fixed both, added missing spellings and amounts in words, and wrote table tests and 5 Hinglish intents that have not been run. Ran every CI command and 6 browser tests on a local Postgres 16 with a scripted fake LLM, a fake speech API and no weather service. Not tested by Claude: real models, a real microphone, the real Open-Meteo reply, and the live app. The Hindi and Hinglish words still need a check by a Hindi speaker. |

@@ -8,18 +8,20 @@ One FastAPI process serves the UI, the REST API and the MCP server on one origin
 flowchart TB
     UI["Browser UI<br/>Next.js static export"]
     EXT["External MCP client<br/>(any agent)"]
+    FRIEND["Friend's browser<br/>share link, no account"]
 
     subgraph APP["FastAPI process (one Docker container)"]
         STATIC["Static files at /"]
         REST["REST API at /api"]
         CHAT["POST /api/chat<br/>Genie agent loop + checks"]
         MCP["MCP server at /mcp<br/>8 required + 3 extra tools"]
-        SVC["Services<br/>restaurants, cart, orders"]
+        SVC["Services<br/>restaurants, cart, orders,<br/>suggestions, groups"]
         GUARD["Guardrails<br/>pure functions"]
     end
 
     DB[("Postgres<br/>Supabase")]
     LLM["LLM chain<br/>Gemini models, then Groq models"]
+    WX["Open-Meteo<br/>weather, optional"]
 
     UI -->|load pages| STATIC
     UI -->|cart, orders, profile, login| REST
@@ -27,6 +29,8 @@ flowchart TB
     CHAT <-->|chat completions| LLM
     CHAT -->|"MCP over HTTP, user's token"| MCP
     EXT -->|"Streamable HTTP, bearer token"| MCP
+    FRIEND -->|"/api/group, share token"| REST
+    REST -->|city centre| WX
     REST --> SVC
     MCP --> SVC
     SVC --> GUARD
@@ -41,6 +45,8 @@ flowchart TB
 | Guardrails | `backend/app/guardrails.py` |
 | Services | `backend/app/services/` |
 | MCP server | `backend/app/mcp_server.py`, `backend/app/sanitizer.py` |
+| Suggestions | `backend/app/services/suggestions.py`, `backend/app/weather.py` |
+| Group orders | `backend/app/services/groups.py`, `backend/app/routes/groups.py` |
 | Agent | `backend/app/agent/` |
 | Tables | `backend/app/models.py`, `backend/alembic/versions/` |
 | UI | `frontend/` |
@@ -57,6 +63,9 @@ erDiagram
     users ||--o| carts : has
     users ||--o{ confirmations : gets
     users ||--o{ orders : places
+    users ||--o{ group_orders : shares
+    group_orders ||--o{ cart_additions : counts
+    cart_items ||--o{ cart_additions : "added by"
     users ||--o{ conversations : owns
     restaurants ||--o{ dishes : serves
     restaurants ||--o{ carts : "is used by"
@@ -136,6 +145,23 @@ erDiagram
         text name "copied"
         int price "copied"
         int qty
+        json added_by "friends"
+    }
+    group_orders {
+        int id PK
+        int user_id FK "the host"
+        text token_hash UK "SHA-256"
+        time expires_at
+        time closed_at
+        int window_requests
+    }
+    cart_additions {
+        int id PK
+        int group_id FK
+        int cart_id FK
+        text dish_id FK
+        text name "of the friend"
+        int qty
     }
     conversations {
         int id PK
@@ -166,6 +192,7 @@ The diagram shows the main columns only.
 - One user has at most one cart, and one cart holds dishes of one restaurant.
 - `order_items` copies the dish name and price, so a later menu change does not change an old order.
 - Dishes are addressed by id only. A name is never used as a key.
+- `cart_additions` holds how many of a cart item each friend added. The rest is the host's own. A row goes when its cart item goes, and the order keeps a copy in `order_items.added_by`.
 - Every cart, order and chat query is limited to the user of the token.
 
 ## Order and confirmation flow
@@ -190,7 +217,7 @@ sequenceDiagram
     T->>D: lock user and confirmation rows
     T->>T: id, owner, unused, not voided, not expired
     T->>T: cart checks again, same hash and total
-    T->>T: total above 2000 needs extra_confirm true
+    T->>T: total above budget or 2000 needs extra_confirm true
     T->>D: create order, mark id used, empty cart
     T-->>A: order
 ```
@@ -205,7 +232,7 @@ Refusals from `place_order`, in the order of the checks:
 | `CONFIRMATION_EXPIRED` | More than 10 minutes old |
 | `CART_EMPTY`, `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `RESTAURANT_CLOSED` | The cart fails a check now |
 | `CART_CHANGED` | The cart hash or total is not the previewed one |
-| `EXTRA_CONFIRMATION_REQUIRED` | Total above ₹2000 without `extra_confirm: true` |
+| `EXTRA_CONFIRMATION_REQUIRED` | Total above the profile budget or above ₹2000 without `extra_confirm: true`. The budget at the time of the order counts, not the one at the preview |
 
 A refused call creates no order. All checks and writes are in one database transaction.
 
@@ -217,7 +244,7 @@ ETA is the longest preparation time in the order plus travel time. Travel is the
 
 The server cannot see the user. It can prove that a preview came before the order, but not that a person said yes. An outside agent can call `preview_order` and `place_order` one after the other, and can send `extra_confirm: true` without a question.
 
-Genie adds rules in `backend/app/agent/loop.py`: `place_order` needs a preview from an earlier user message, and the latest user message must be a clear yes. Above ₹2000, `extra_confirm` needs a second clear yes in a later message.
+Genie adds rules in `backend/app/agent/loop.py`: `place_order` needs a preview from an earlier user message, and the latest user message must be a clear yes. Above the profile budget or above ₹2000, `extra_confirm` needs a second clear yes in a later message.
 
 `is_clear_yes` in `backend/app/agent/checks.py` uses an allow list of English, Hindi and Hinglish phrases. Every word of the message must be in the list, and at least one phrase must be a yes. So "no", a question, a change, "yes but remove the raita" and unknown words are refused with `LOOP_NO_CLEAR_YES`, and the model must ask again. A number is allowed only if it is the total of the preview.
 
@@ -248,7 +275,44 @@ The check looks at the dish, not at the amount. Unusual wording costs one more m
 
 The other behaviour (one clarifying question, reply language, no invented names) is in the prompt only.
 
-The LLM chain tries each Gemini model and then each Groq model. A rate limit, server error, timeout or network error puts a model in cooldown. A 400, 413, 422 or empty reply moves to the next model.
+The LLM chain tries each Gemini model and then each Groq model. A rate limit, server error, timeout or network error puts a model in cooldown. A 400, 413, 422 or empty reply moves to the next model. The last available model gets one more try after an empty reply.
+
+## Suggestions
+
+`GET /api/suggestions` uses no LLM. The India time gives the meal, and the meal gives the cuisines that fit. The weather adds cuisines and a spice level. The dishes are sorted by these points and by rating. Before the sort, each dish must pass the same guardrail functions as `add_to_cart` (allergens, diet, open restaurant), be in the user's city and be within the budget. The **Add** button uses the normal cart route, which checks again.
+
+The weather comes from Open-Meteo, which needs no key. Only the city centre is sent. The timeout is 1.5 seconds for each step, and a result is kept for 15 minutes. If the service fails, the list has no weather, and the next try is 2 minutes later.
+
+## Voice
+
+The browser does both parts with the Web Speech API. Recognised text goes only into the message box, and the user must send it. So voice uses `POST /api/chat` with every check, and a wrong word can be corrected first. The server gets no audio.
+
+## Group orders
+
+```mermaid
+sequenceDiagram
+    actor H as Host
+    actor F as Friend
+    participant S as services/groups.py
+    participant C as services/cart.py
+
+    H->>S: POST /api/group-order (login)
+    S-->>H: random token, 2 hours, only the hash is stored
+    H->>F: link with the token after the # sign
+    F->>S: POST /api/group/items (token, dish, name, allergies)
+    S->>S: open link, request limit, plain name
+    S->>S: lock the host, same restaurant, friend's allergies, item limit
+    S->>C: add_item for the host's cart
+    C->>C: host's allergies and diet, open, quantity
+    C->>C: save who added it, void open confirmation ids
+    S-->>F: cart and dishes, nothing about the host
+    H->>H: preview and place the order (login only)
+```
+
+- The token is stored in its own table, so it is not a login. It opens two routes: read this cart, and add a dish.
+- `add_item` is the function that the host's own cart uses, so a friend cannot skip a check.
+- The refusal for the host's diet or allergies has no reason, because these facts are private.
+- A friend's name reaches the host's agent in the cart data. It can have at most 24 plain characters, and text that looks like an instruction is refused.
 
 ## Untrusted restaurant text
 
@@ -273,7 +337,7 @@ Eight descriptions in the dataset hold instructions for an AI. `sanitizer.py` ma
 | Reason | One copy of each rule, the same result on both doors, and tests without a database for the rules |
 | Cost | The Genie-only checks (clear yes, removal, invented price, substitute, unstated limit) are not in this layer, so an outside agent does not get them |
 
-The budget of the profile is a warning in the preview, not a block.
+The budget of the profile is not a block. A total above it needs a second yes, as a total above ₹2000 does. A hard block would stop a user who wants to pay more this once.
 
 ### The UI keeps the token in localStorage
 
