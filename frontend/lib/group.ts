@@ -1,12 +1,12 @@
 import { readError } from "./api";
 import type { CartLine, GroupView } from "./types";
 
-/** "Asha 2, you 1": who added a dish. `own` is the word for the part that no friend added. */
+/** "Asha × 2, you × 1": who added a dish. `own` is the word for the part that no friend added. */
 export function whoAdded(line: CartLine, own: string): string {
   const friends = line.added_by ?? [];
   const rest = line.qty - friends.reduce((sum, f) => sum + f.qty, 0);
-  const parts = friends.map((f) => `${f.name} ${f.qty}`);
-  if (rest > 0) parts.push(`${own} ${rest}`);
+  const parts = friends.map((f) => `${f.name} × ${f.qty}`);
+  if (rest > 0) parts.push(`${own} × ${rest}`);
   return `Added by: ${parts.join(", ")}`;
 }
 

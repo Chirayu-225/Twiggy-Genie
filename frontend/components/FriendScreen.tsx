@@ -136,6 +136,12 @@ export function FriendScreen() {
             {!note && !name.trim() && <span className="text-stone-700">Enter your name to add a dish.</span>}
           </p>
 
+          {allergens.length > 0 && view.dishes.length > 0 && dishes.length === 0 && (
+            <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              No dishes here are safe for the allergies you selected.
+            </p>
+          )}
+
           {dishes.length > 0 && (
             <section aria-labelledby="group-menu" className="rounded-lg border border-stone-200 bg-white p-3">
               <h2 id="group-menu" className="font-semibold">

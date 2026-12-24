@@ -12,9 +12,9 @@ const line = (qty: number, ...added_by: { name: string; qty: number }[]) => ({
 
 describe("group order helpers", () => {
   it("shows friends first and the rest as the host's", () => {
-    expect(whoAdded(line(4, { name: "Asha", qty: 2 }, { name: "Ravi", qty: 1 }), "you")).toBe("Added by: Asha 2, Ravi 1, you 1");
-    expect(whoAdded(line(2, { name: "Asha", qty: 2 }), "you")).toBe("Added by: Asha 2");
-    expect(whoAdded(line(1), "the host")).toBe("Added by: the host 1");
+    expect(whoAdded(line(4, { name: "Asha", qty: 2 }, { name: "Ravi", qty: 1 }), "you")).toBe("Added by: Asha × 2, Ravi × 1, you × 1");
+    expect(whoAdded(line(2, { name: "Asha", qty: 2 }), "you")).toBe("Added by: Asha × 2");
+    expect(whoAdded(line(1), "the host")).toBe("Added by: the host × 1");
   });
   it("puts the token after the # and reads it back", () => {
     const token = "abcDEF_123-abcDEF_123-abcDEF_123";

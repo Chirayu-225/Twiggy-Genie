@@ -1,0 +1,63 @@
+/**
+ * What the chat's tool trace says for a step that was not done. The trace never shows an error code or
+ * the error text: both are written for the model. A "stop" is a safety or order rule that did its job.
+ */
+
+export type TraceNote = { text: string; stop: boolean };
+
+const stop = (text: string): TraceNote => ({ text, stop: true });
+const problem = (text: string): TraceNote => ({ text, stop: false });
+
+const UNKNOWN = problem("This step was not done");
+
+const NOTES: Record<string, TraceNote> = {
+  // waiting for the user
+  LOOP_NO_CLEAR_YES: stop("Waiting for a clear yes"),
+  LOOP_CONFIRM_IN_NEW_TURN: stop("Waiting for a clear yes"),
+  LOOP_UNKNOWN_CONFIRMATION: stop("Waiting for an order preview"),
+  LOOP_REMOVAL_NOT_CLEAR: stop("Waiting for you to say what to remove"),
+  LOOP_SUBSTITUTE_NOT_AGREED: stop("Waiting for you to agree to a different dish"),
+  CONFIRMATION_NOT_FOUND: stop("A new order preview is needed"),
+  CONFIRMATION_EXPIRED: stop("The preview expired: a new one is needed"),
+  CONFIRMATION_USED: stop("This preview was already used"),
+  CONFIRMATION_VOIDED: stop("The cart changed: a new preview is needed"),
+  CART_CHANGED: stop("The cart changed: a new preview is needed"),
+  // safety and order rules
+  ALLERGEN_CONFLICT: stop("Not safe for your allergies"),
+  FRIEND_ALLERGEN: stop("Not safe for your allergies"),
+  DIET_CONFLICT: stop("Does not fit your diet"),
+  NOT_ALLOWED_FOR_HOST: stop("Not allowed for this order"),
+  RESTAURANT_CLOSED: stop("The restaurant is closed"),
+  DIFFERENT_RESTAURANT: stop("One order can use only one restaurant"),
+  WRONG_RESTAURANT: stop("One order can use only one restaurant"),
+  QTY_LIMIT: stop("The quantity limit was reached"),
+  OUT_FOR_DELIVERY: stop("The order is already out for delivery"),
+  CANCEL_NOT_ALLOWED: stop("This order cannot be cancelled now"),
+  LOOP_ALREADY_REFUSED: stop("This step was already refused"),
+  LOOP_STEP_LIMIT: stop("Step limit reached for this message"),
+  // ordinary problems
+  CART_EMPTY: problem("The cart is empty"),
+  ITEM_NOT_IN_CART: problem("That dish is not in the cart"),
+  DISH_NOT_FOUND: problem("That dish was not found"),
+  RESTAURANT_NOT_FOUND: problem("That restaurant was not found"),
+  ORDER_NOT_FOUND: problem("That order was not found"),
+  UNKNOWN_CITY: problem("No restaurants in that city"),
+  STOPPED: problem("Stopped"),
+};
+
+/** Both codes cover two limits, so the total in the text says which one to name. */
+const SECOND_YES = new Set(["EXTRA_CONFIRMATION_REQUIRED", "LOOP_SECOND_CONFIRMATION_REQUIRED"]);
+const EXTRA_THRESHOLD = 2000;
+
+export function traceNote(code: string | null | undefined, summary = ""): TraceNote {
+  if (code && SECOND_YES.has(code)) {
+    const total = /total ₹(\d+)/i.exec(summary);
+    if (!total) return stop("Waiting for your second confirmation");
+    return stop(
+      Number(total[1]) > EXTRA_THRESHOLD
+        ? "Order above Rs 2000: waiting for your confirmation"
+        : "Beyond your budget: waiting for your confirmation",
+    );
+  }
+  return code && Object.hasOwn(NOTES, code) ? NOTES[code] : UNKNOWN;
+}
