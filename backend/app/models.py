@@ -4,7 +4,7 @@ from datetime import datetime
 
 from typing import Any
 
-from sqlalchemy import CheckConstraint, ForeignKey, MetaData, Text, func, text
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, MetaData, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import DateTime
@@ -106,6 +106,38 @@ class CartItem(Base):
     qty: Mapped[int]
 
 
+class GroupOrder(Base):
+    """A share link of the host's cart. Friends use its token, which is no login."""
+
+    __tablename__ = "group_orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)  # the host
+    token_hash: Mapped[str] = mapped_column(unique=True)
+    expires_at: Mapped[datetime]
+    closed_at: Mapped[datetime | None]  # set by the host, by a newer link or by the order
+    window_start: Mapped[datetime]  # request limit: requests since this time
+    window_requests: Mapped[int] = mapped_column(server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class CartAddition(Base):
+    """How many of a cart item a friend added. The rest is the host's. It goes when the cart item goes."""
+
+    __tablename__ = "cart_additions"
+    __table_args__ = (
+        CheckConstraint("qty > 0", name="qty"),
+        ForeignKeyConstraint(["cart_id", "dish_id"], ["cart_items.cart_id", "cart_items.dish_id"], ondelete="CASCADE"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("group_orders.id", ondelete="CASCADE"), index=True)
+    cart_id: Mapped[int] = mapped_column(index=True)
+    dish_id: Mapped[str]
+    name: Mapped[str]
+    qty: Mapped[int]
+
+
 class Confirmation(Base):
     __tablename__ = "confirmations"
 
@@ -141,6 +173,7 @@ class OrderItem(Base):
     name: Mapped[str]
     price: Mapped[int]
     qty: Mapped[int]
+    added_by: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)  # friends of a group order: name and qty
 
 
 class Conversation(Base):

@@ -319,7 +319,8 @@ def test_place_order_clears_cart_and_stores_items(client, make_user):
     add(client, h, JAIN_DISH)
     order = place(client, h, preview(client, h)["confirmation_id"]).json()
     assert order["status"] == "PLACED" and order["total"] == 972 and len(order["items"]) == 2
-    assert order["items"][0] == {"dish_id": DOSA, "name": "Mysore Masala Dosa", "price": 343, "qty": 2, "line_total": 686}
+    assert order["items"][0] == {"dish_id": DOSA, "name": "Mysore Masala Dosa", "price": 343, "qty": 2, "line_total": 686,
+                                 "added_by": []}
     assert cart(client, h)["items"] == []
 
 

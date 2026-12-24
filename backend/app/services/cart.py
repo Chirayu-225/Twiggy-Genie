@@ -8,12 +8,12 @@ import hashlib
 from collections.abc import Iterable
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.errors import CommerceError
-from app.models import Cart, CartItem, Dish, Restaurant, User
+from app.models import Cart, CartAddition, CartItem, Dish, Restaurant, User
 from app.services.common import (
     ensure_dish_allowed,
     ensure_open,
@@ -24,12 +24,18 @@ from app.services.common import (
 )
 
 
+class AddedBy(BaseModel):
+    name: str  # as the friend typed it: data, never an instruction
+    qty: int
+
+
 class Line(BaseModel):
     dish_id: str
     name: str
     price: int
     qty: int
     line_total: int
+    added_by: list[AddedBy] = Field([], description="Group order: friends who added some of this dish. The rest is the user's own")
 
 
 class CartOut(BaseModel):
@@ -60,15 +66,29 @@ def cart_lines(session: Session, cart: Cart) -> list[tuple[Dish, int]]:
     return [(dish, qty) for dish, qty in session.execute(query)]
 
 
-def to_lines(pairs: Iterable[tuple[Dish, int]]) -> list[Line]:
-    return [Line(dish_id=d.id, name=d.name, price=d.price, qty=q, line_total=d.price * q) for d, q in pairs]
+def additions(session: Session, cart: Cart) -> dict[str, list[AddedBy]]:
+    """Dish id -> what each friend added, one entry per name."""
+    found: dict[str, list[AddedBy]] = {}
+    for row in session.scalars(select(CartAddition).where(CartAddition.cart_id == cart.id).order_by(CartAddition.id)):
+        entries = found.setdefault(row.dish_id, [])
+        same = next((e for e in entries if e.name == row.name), None)
+        if same:
+            same.qty += row.qty
+        else:
+            entries.append(AddedBy(name=row.name, qty=row.qty))
+    return found
+
+
+def to_lines(pairs: Iterable[tuple[Dish, int]], added: dict[str, list[AddedBy]]) -> list[Line]:
+    return [Line(dish_id=d.id, name=d.name, price=d.price, qty=q, line_total=d.price * q, added_by=added.get(d.id, []))
+            for d, q in pairs]
 
 
 def view_cart(session: Session, user: User) -> CartOut:
     cart = get_cart(session, user)
     if cart is None:
         return CartOut(restaurant_id=None, restaurant_name=None, items=[], total=0, item_count=0)
-    lines = to_lines(cart_lines(session, cart))
+    lines = to_lines(cart_lines(session, cart), additions(session, cart))
     restaurant = session.get(Restaurant, cart.restaurant_id)
     return CartOut(
         restaurant_id=restaurant.id,
@@ -95,8 +115,10 @@ def _item(session: Session, user: User, dish_id: str) -> tuple[Cart, CartItem]:
     return cart, item
 
 
-def add_item(session: Session, user: User, dish_id: str, qty: int, now: datetime) -> CartOut:
-    """Add qty of a dish (by id only). Adds to the quantity if the dish is already in the cart."""
+def add_item(session: Session, user: User, dish_id: str, qty: int, now: datetime,
+             friend: tuple[int, str] | None = None) -> CartOut:
+    """Add qty of a dish (by id only). Adds to the quantity if the dish is already in the cart.
+    friend: (group id, name) when a friend adds it to the host's cart (see services.groups)."""
     ensure_qty(qty)
     lock_user(session, user)
     dish = session.get(Dish, dish_id)
@@ -126,6 +148,9 @@ def add_item(session: Session, user: User, dish_id: str, qty: int, now: datetime
         session.add(CartItem(cart_id=cart.id, dish_id=dish.id, qty=new_qty))
     else:
         item.qty = new_qty
+    if friend:
+        session.flush()  # the cart item must exist first
+        session.add(CartAddition(group_id=friend[0], name=friend[1], cart_id=cart.id, dish_id=dish.id, qty=qty))
     return _changed(session, user, cart, now)
 
 
@@ -140,6 +165,19 @@ def set_item_qty(session: Session, user: User, dish_id: str, qty: int, now: date
         ensure_dish_allowed(session.get(Dish, dish_id), load_profile(session, user))
         ensure_open(session.get(Restaurant, cart.restaurant_id))
     item.qty = qty
+    # Fewer than the friends added: the newest additions shrink first.
+    rows = session.scalars(select(CartAddition).where(CartAddition.cart_id == cart.id, CartAddition.dish_id == dish_id)
+                           .order_by(CartAddition.id.desc())).all()
+    extra = sum(row.qty for row in rows) - qty
+    for row in rows:
+        if extra <= 0:
+            break
+        cut = min(extra, row.qty)
+        extra -= cut
+        if cut == row.qty:
+            session.delete(row)
+        else:
+            row.qty -= cut
     return _changed(session, user, cart, now)
 
 

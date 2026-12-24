@@ -19,7 +19,7 @@ from app.errors import CommerceError
 from app.eta import haversine_km, order_eta
 from app.guardrails import EXTRA_CONFIRMATION_THRESHOLD, budget_warning, extra_confirmation_reasons
 from app.models import Cart, Confirmation, Dish, Order, OrderItem, Profile, Restaurant, User
-from app.services.cart import Line, cart_hash, cart_lines, get_cart, to_lines
+from app.services.cart import AddedBy, Line, additions, cart_hash, cart_lines, get_cart, to_lines
 from app.services.common import (
     ensure_dish_allowed,
     ensure_open,
@@ -28,6 +28,7 @@ from app.services.common import (
     lock_user,
     void_open_confirmations,
 )
+from app.services.groups import close_groups
 
 CONFIRMATION_TTL = timedelta(minutes=10)
 FLOW = ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED")
@@ -66,6 +67,7 @@ class CheckedCart:
     restaurant: Restaurant
     profile: Profile
     lines: list[tuple[Dish, int]]
+    added: dict[str, list[AddedBy]]  # group order: who added what
     total: int
     hash: str
     eta_minutes: int
@@ -104,6 +106,7 @@ def _checked_cart(session: Session, user: User) -> CheckedCart:
         restaurant=restaurant,
         profile=profile,
         lines=lines,
+        added=additions(session, cart),
         total=sum(dish.price * qty for dish, qty in lines),
         hash=cart_hash(restaurant.id, [(dish.id, qty) for dish, qty in lines]),
         eta_minutes=order_eta(max(dish.prep_minutes for dish, _ in lines), km),
@@ -131,7 +134,7 @@ def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
         expires_at=confirmation.expires_at,
         restaurant_id=checked.restaurant.id,
         restaurant_name=checked.restaurant.name,
-        items=to_lines(checked.lines),
+        items=to_lines(checked.lines, checked.added),
         total=checked.total,
         eta_minutes=checked.eta_minutes,
         budget=budget,
@@ -181,12 +184,14 @@ def place_order(
     session.add(order)
     session.flush()
     session.add_all(
-        OrderItem(order_id=order.id, dish_id=dish.id, name=dish.name, price=dish.price, qty=qty)
+        OrderItem(order_id=order.id, dish_id=dish.id, name=dish.name, price=dish.price, qty=qty,
+                  added_by=[a.model_dump() for a in checked.added.get(dish.id, [])] or None)
         for dish, qty in checked.lines
     )
     confirmation.used_at = now
     void_open_confirmations(session, user, now)
     session.execute(delete(Cart).where(Cart.user_id == user.id))
+    close_groups(session, user, now)  # friends must not add to the next cart
     session.commit()
     return _order_out(session, order)
 
@@ -207,7 +212,8 @@ def _order_out(session: Session, order: Order) -> OrderOut:
         total=order.total,
         placed_at=order.placed_at,
         eta_minutes=order.eta_minutes,
-        items=[Line(dish_id=i.dish_id, name=i.name, price=i.price, qty=i.qty, line_total=i.price * i.qty) for i in items],
+        items=[Line(dish_id=i.dish_id, name=i.name, price=i.price, qty=i.qty, line_total=i.price * i.qty,
+                    added_by=i.added_by or []) for i in items],
         can_cancel=order.status in CANCELLABLE,
     )
 
