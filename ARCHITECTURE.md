@@ -243,7 +243,7 @@ After an order, the status moves from `PLACED` to `ACCEPTED`, `PREPARING`, `OUT_
 
 ### Order status events
 
-`GET /api/orders/{id}/events` sends the order at once and again after each status change, as server-sent events. It ends at `DELIVERED` or `CANCELLED`, or after 15 minutes. The server looks at the order every 2 seconds. Each look opens a database session and closes it before the wait, and it checks the token again, so a new login ends the stream of the old token. The route does not use `Depends(get_current_user)`, because FastAPI keeps the connection of such a dependency until a stream ends, and the pool has 7.
+`GET /api/orders/{id}/events` sends the order at once and again after each status change, as server-sent events. It ends at `DELIVERED` or `CANCELLED`, or after 15 minutes. The server looks at the order every 2 seconds. Each look opens a database session and closes it before the wait, and it checks the token again, so a new login ends the stream of the old token. The route does not use `Depends(get_current_user)`, because FastAPI keeps the connection of such a dependency until a stream ends, and the pool has 7. The chat routes avoid it for the same reason: `get_current_user_id` makes the same token check and closes its session before the route starts.
 
 The order card reads the stream with `fetch`, because `EventSource` cannot send the bearer token. If the stream fails, ends too early or is silent for 30 seconds, the card asks `GET /api/orders/{id}` every 3 seconds. It closes the stream when the card goes away.
 
@@ -394,6 +394,6 @@ A `HttpOnly` cookie is safer against XSS. It needs a second auth path and CSRF p
 |---|---|---|
 | Render free service stops after 15 minutes without traffic | The first visit after a stop is slow | `/health` exists for an outside ping every 10 minutes |
 | Render gives 750 instance hours each month for a workspace | One always-on service uses up to 744 | `render.yaml` defines one service |
-| Supabase session pooler allows 15 connections | A large pool would use all of them | At most 7 for the app and 1 for `/health`. A running chat answer keeps one of the 7; an order stream keeps none |
+| Supabase session pooler allows 15 connections | A large pool would use all of them | At most 7 for the app and 1 for `/health`. A chat answer and an order stream keep none while they wait: each database step opens a short session |
 | Gemini and Groq free quotas | Chat can stop when all models are at their limit | Model chain with cooldowns, then an `LLM_UNAVAILABLE` message |
 | One process | The busy set and the model cooldowns are in memory | A database lease also stops two turns in one chat |

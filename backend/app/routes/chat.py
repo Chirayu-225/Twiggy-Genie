@@ -1,4 +1,9 @@
-"""Genie chat: a server-sent event stream per user message, and conversation history."""
+"""Genie chat: a server-sent event stream per user message, and conversation history.
+
+No route here uses Depends(get_session) or Depends(get_current_user): their connection would stay in use until
+the answer ends, while the tool calls of the same chat need more of the 7. Each store function opens its own
+short session instead.
+"""
 
 import json
 import logging
@@ -16,9 +21,8 @@ from app.agent.llm import LLMRouter, get_llm_router
 from app.agent.loop import Agent
 from app.agent.prompt import build_system_prompt
 from app.agent.tools import MCPToolbox
-from app.auth import bearer, get_current_user
+from app.auth import bearer, get_current_user_id
 from app.config import settings
-from app.models import User
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -30,7 +34,7 @@ class ChatBody(BaseModel):
 
 
 def bearer_token(credentials: HTTPAuthorizationCredentials = Depends(bearer)) -> str:
-    return credentials.credentials  # already checked by get_current_user; passed on to the MCP server
+    return credentials.credentials  # already checked by get_current_user_id; passed on to the MCP server
 
 
 def sse(kind: str, data: dict[str, Any]) -> str:
@@ -40,7 +44,7 @@ def sse(kind: str, data: dict[str, Any]) -> str:
 @router.post("")
 async def chat(
     body: ChatBody,
-    user: User = Depends(get_current_user),
+    user_id: int = Depends(get_current_user_id),
     token: str = Depends(bearer_token),
     llm: LLMRouter = Depends(get_llm_router),
 ) -> StreamingResponse:
@@ -52,14 +56,14 @@ async def chat(
     leased: int | None = None  # the conversation whose lease this request holds
     try:
         conversation_id, state = await anyio.to_thread.run_sync(
-            store.open_conversation, user.id, body.conversation_id, body.message
+            store.open_conversation, user_id, body.conversation_id, body.message
         )
         leased = conversation_id
         if body.conversation_id is None:
             busy.try_acquire(conversation_id, ttl)
-        profile = await anyio.to_thread.run_sync(store.load_profile, user.id)
+        profile = await anyio.to_thread.run_sync(store.load_profile, user_id)
         names = await anyio.to_thread.run_sync(store.dish_names)
-        past = await anyio.to_thread.run_sync(store.past_orders, user.id)
+        past = await anyio.to_thread.run_sync(store.past_orders, user_id)
     except Exception:
         # Release only what this request took. A 409 from the database means another worker holds it.
         if body.conversation_id is not None:
@@ -97,20 +101,20 @@ async def chat(
 async def list_conversations(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    user: User = Depends(get_current_user),
+    user_id: int = Depends(get_current_user_id),
 ) -> list[dict[str, Any]]:
     """The user's conversations, newest first."""
-    return await anyio.to_thread.run_sync(store.list_conversations, user.id, limit, offset)
+    return await anyio.to_thread.run_sync(store.list_conversations, user_id, limit, offset)
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)
-async def delete_conversation(conversation_id: int, user: User = Depends(get_current_user)) -> Response:
+async def delete_conversation(conversation_id: int, user_id: int = Depends(get_current_user_id)) -> Response:
     if busy.is_busy(conversation_id):
         raise store.busy(conversation_id)
-    await anyio.to_thread.run_sync(store.delete_conversation, user.id, conversation_id)
+    await anyio.to_thread.run_sync(store.delete_conversation, user_id, conversation_id)
     return Response(status_code=204)
 
 
 @router.get("/conversations/{conversation_id}")
-async def get_conversation(conversation_id: int, user: User = Depends(get_current_user)) -> dict[str, Any]:
-    return await anyio.to_thread.run_sync(store.read_conversation, user.id, conversation_id)
+async def get_conversation(conversation_id: int, user_id: int = Depends(get_current_user_id)) -> dict[str, Any]:
+    return await anyio.to_thread.run_sync(store.read_conversation, user_id, conversation_id)
