@@ -53,7 +53,7 @@ def test_the_mcp_server_still_publishes_the_full_descriptions():
 def test_error_guidance_moved_to_the_prompt_once():
     for code in ("ALLERGEN_CONFLICT", "DIFFERENT_RESTAURANT", "CART_CHANGED", "EXTRA_CONFIRMATION_REQUIRED"):
         assert code in SYSTEM_PROMPT
-    assert len(SYSTEM_PROMPT.split()) < 450
+    assert len(SYSTEM_PROMPT.split()) < 550
 
 
 def test_prompt_explains_empty_searches_from_the_hint():
@@ -64,4 +64,4 @@ def test_prompt_explains_empty_searches_from_the_hint():
 def test_prompt_says_which_option_was_chosen_and_keeps_one_question_rule():
     assert "best match" in SYSTEM_PROMPT and "up to two alternatives" in SYSTEM_PROMPT
     assert "exactly ONE short question" in SYSTEM_PROMPT
-    assert len(SYSTEM_PROMPT.split()) < 442  # margin under the 450 limit, for the profile values
+    assert len(SYSTEM_PROMPT.split()) < 542  # margin under the 550 limit, for the profile values

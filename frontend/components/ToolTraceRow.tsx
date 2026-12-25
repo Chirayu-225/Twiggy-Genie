@@ -7,11 +7,10 @@ import { traceNote } from "@/lib/trace";
 const BOX = { none: "border-stone-200 bg-stone-50", amber: "border-amber-300 bg-amber-50", red: "border-red-300 bg-red-50" };
 const INK = { amber: "text-amber-900", red: "text-red-800" };
 
-/** One tool call: open while it runs, collapsed after. The user can open it again at any time. */
+/** One tool call: closed until the user opens it. The closed row shows the step, then the result. */
 export function ToolTraceRow({ trace }: { trace: ToolTrace }) {
   const running = trace.status === "running";
-  const [openedByUser, setOpenedByUser] = useState<boolean | null>(null);
-  const open = openedByUser ?? running;
+  const [open, setOpen] = useState(false);
   const note = trace.status === "error" ? traceNote(trace.code, trace.summary) : null;
   const tone = note ? (note.stop ? "amber" : "red") : null;
   const text = note?.text ?? trace.summary; // never the error text: it is written for the model
@@ -21,7 +20,7 @@ export function ToolTraceRow({ trace }: { trace: ToolTrace }) {
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpenedByUser(!open)}
+        onClick={() => setOpen(!open)}
         className="flex w-full flex-wrap items-center gap-x-2 px-2 py-1 text-left"
       >
         <span aria-hidden="true" className={tone ? INK[tone] : running ? "text-orange-700" : "text-green-700"}>

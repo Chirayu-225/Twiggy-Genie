@@ -19,6 +19,13 @@ test("sign up, chat, see the tool trace and the cart update", async ({ page }) =
   const trace = page.getByRole("button", { name: /Adding to cart/ });
   await expect(trace).toBeVisible();
   await expect(trace).toContainText("Cart: 1 item, ₹343");
+  // the row is closed: the arguments show only after a click, and a second click hides them
+  await expect(trace).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("add_to_cart", { exact: true })).toHaveCount(0);
+  await trace.click();
+  await expect(page.getByText("add_to_cart", { exact: true })).toBeVisible();
+  await trace.click();
+  await expect(page.getByText("add_to_cart", { exact: true })).toHaveCount(0);
   // the streamed answer
   await expect(page.getByText("Added one Mysore Masala Dosa to your cart.")).toBeVisible();
   // the cart panel, updated from the cart event

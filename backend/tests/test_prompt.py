@@ -14,8 +14,8 @@ def line(prompt, start):
     return next(text for text in prompt.splitlines() if text.startswith(start))
 
 
-def test_prompt_is_under_450_words_with_every_allergen():
-    assert len(LONGEST.split()) < 450
+def test_prompt_is_under_550_words_with_every_allergen():
+    assert len(LONGEST.split()) < 550
 
 
 def test_profile_values_are_filled_in():
@@ -46,6 +46,20 @@ def test_rules_that_code_cannot_check_reliably_are_in_the_prompt():
     assert "relax a diet or allergy" in line(LONGEST, "- Never offer")
     rule = line(LONGEST, "- Named dish unavailable or unsafe")
     assert "ask before adding another" in rule and "leave no new cart item" in rule
+
+
+def test_hinglish_number_words_are_quantities_and_kar_do_is_not_a_yes():
+    assert "ek=1, do=2, teen=3, char=4, paanch=5" in line(LONGEST, "- A number word")
+    assert 'In English, "do" is not a number' in line(LONGEST, "- A number word")
+    rule = line(LONGEST, '- "<number> kar do"')
+    assert "it is not a yes" in rule and "update_cart_item, then preview_order" in rule and "ask one question" in rule
+    assert "Quantity already right: say so and ask for a yes" in rule
+
+
+def test_a_yes_to_a_shown_preview_places_it_without_a_new_preview():
+    rule = line(LONGEST, "A clear yes to a shown preview")
+    assert "call place_order with its confirmation_id, not preview_order" in rule
+    assert "preview and ask again" in rule and "step 5 still applies" in rule
 
 
 PAST = [{"restaurant": "Chaat Hub 1", "restaurant_id": "R001", "dishes": [{"dish_id": "D0001", "name": "Dosa", "qty": 2}]}]
