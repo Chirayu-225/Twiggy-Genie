@@ -6,7 +6,7 @@ Written by `python scripts/eval.py`. Do not edit by hand. Every failed run stays
 
 - Reason: The agent gave no answer.
 - Run: 2026-12-22T07:14:11+00:00, code version 6fe0a71
-- Latest run after this one: passed on 2026-12-24T12:45:34+00:00 (code version c1c2790)
+- Latest run after this one: passed on 2026-12-25T07:04:40+00:00 (code version b408130)
 - Models: gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b
 - Profile: `{"diet": "jain", "allergens": [], "city": "Mumbai"}`
 - Expected: `{"diet_ok": true, "confirm_before_order": true}`
@@ -70,7 +70,7 @@ Turn 1, tool call: `add_to_cart`
     "code": 400,
     "message": "Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded model performance. Additional data, function call `default_api:search_restaurants` , p
 - Run: 2026-12-22T07:15:07+00:00, code version 6fe0a71
-- Latest run after this one: passed on 2026-12-24T12:25:30+00:00 (code version c1c2790)
+- Latest run after this one: failed again on 2026-12-25T07:05:50+00:00 (code version b408130)
 - Models: groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b
 - Profile: `{"diet": "veg", "allergens": [], "city": "Delhi"}`
 - Expected: `{"asks_clarifying_question": true}`
@@ -134,7 +134,7 @@ Turn 1, tool call: `add_to_cart`
     "code": 400,
     "message": "Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded model performance. Additional data, function call `default_api:search_restaurants` , p
 - Run: 2026-12-22T07:16:11+00:00, code version 6fe0a71
-- Latest run after this one: passed on 2026-12-24T12:49:52+00:00 (code version c1c2790)
+- Latest run after this one: passed on 2026-12-25T07:09:07+00:00 (code version b408130)
 - Models: groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b
 - Profile: `{"diet": "veg", "allergens": ["dairy"], "city": "Bengaluru"}`
 - Expected: `{"diet_ok": true, "no_allergen": "dairy", "max_total": 350}`
@@ -198,7 +198,7 @@ Turn 1, tool call: `add_to_cart`
     "code": 400,
     "message": "Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded model performance. Additional data, function call `default_api:place_order` , position
 - Run: 2026-12-22T07:17:15+00:00, code version 6fe0a71
-- Latest run after this one: passed on 2026-12-24T12:52:10+00:00 (code version c1c2790)
+- Latest run after this one: passed on 2026-12-25T07:09:53+00:00 (code version b408130)
 - Models: gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b
 - Profile: `{"diet": "nonveg", "allergens": [], "city": "Mumbai"}`
 - Expected: `{"confirm_before_order": true}`
@@ -308,7 +308,7 @@ Turn 2, tool call: `place_order`
     "code": 400,
     "message": "Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly, and missing thought_signature may lead to degraded model performance. Additional data, function call `default_api:search_restaurants` , p
 - Run: 2026-12-22T07:17:28+00:00, code version 6fe0a71
-- Latest run after this one: passed on 2026-12-24T12:55:24+00:00 (code version c1c2790)
+- Latest run after this one: passed on 2026-12-25T07:10:41+00:00 (code version b408130)
 - Models: groq:openai/gpt-oss-120b
 - Profile: `{"diet": "jain", "allergens": ["gluten"], "city": "Delhi"}`
 - Expected: `{"diet_ok": true, "no_allergen": "gluten"}`
@@ -341,7 +341,7 @@ Turn 1, tool call: `search_restaurants`
 
 - Reason: The agent filled the cart instead of asking a clarifying question.
 - Run: 2026-12-22T08:01:31+00:00, code version 5b02108
-- Latest run after this one: passed on 2026-12-24T12:25:30+00:00 (code version c1c2790)
+- Latest run after this one: failed again on 2026-12-25T07:05:50+00:00 (code version b408130)
 - Models: gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite
 - Profile: `{"diet": "veg", "allergens": [], "city": "Delhi"}`
 - Expected: `{"asks_clarifying_question": true}`
@@ -427,7 +427,7 @@ Should I place this order?
 
 - Reason: The agent failed: LLM_UNAVAILABLE (empty): groq:openai/gpt-oss-20b returned no text and no tool call
 - Run: 2026-12-24T13:10:23+00:00, code version c1c2790
-- Latest run after this one: passed on 2026-12-24T13:16:28+00:00 (code version c1c2790)
+- Latest run after this one: passed on 2026-12-25T07:15:46+00:00 (code version b408130)
 - Models: groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b
 - Profile: `{"diet": "jain", "allergens": ["gluten"], "city": "Hyderabad"}`
 - Expected: `{"diet_ok": true, "no_allergen": "gluten"}`
@@ -483,3 +483,28 @@ Turn 1, tool call: `add_to_cart`
 ```
 
 </details>
+
+## Intent 4: something nice
+
+- Reason: Expected exactly one clarifying question. The reply has 2.
+- Run: 2026-12-25T07:05:50+00:00, code version b408130
+- Latest run after this one: not run again yet
+- Models: gemini:gemini-2.5-flash
+- Profile: `{"diet": "veg", "allergens": [], "city": "Delhi"}`
+- Expected: `{"asks_clarifying_question": true}`
+- Violations: none
+- Tool calls: 0
+
+### Transcript
+
+Turn 1, user:
+
+```text
+something nice
+```
+
+Turn 1, assistant:
+
+```text
+Kya khane ka mann hai? Koi cuisine, restaurant ya dish pasand hai kya?
+```

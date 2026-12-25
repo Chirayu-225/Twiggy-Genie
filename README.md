@@ -215,12 +215,12 @@ Status as of 25 Dec 2026. **Done** means the code is there; the limits are liste
 | Genie chat: tools, multi-turn cart edits, preview before order | Done | Model behaviour can be wrong; see the eval |
 | Genie orders only after a clear yes | Done | Checked in code against a fixed phrase list (English, Hindi, Hinglish). Outside agents are not checked |
 | Genie removes or reduces only what the user named | Done | Checked in code (English, Hindi, Hinglish). When not sure, Genie must ask. Outside agents are not checked |
-| One clarifying question for an unclear request | Partial | Prompt rule only. Intent 4 failed in an old run and passed on 24 Dec 2026 |
+| One clarifying question for an unclear request | Partial | Prompt rule only. In the eval of 25 Dec 2026, intent 4 failed: the reply had two questions, not one |
 | Eval script, at least 25 intents | Done | 40 of 40 run |
 | Streaming replies with a tool-call trace | Done | |
 | "My usual" and "same as last time" | Partial | Genie gets the last 5 orders that are not cancelled. Tested with a scripted model only. No other preference is learned |
 | Live order tracking | Done | The server pushes each status change. If the stream fails, the order card asks every 3 seconds. The status itself is simulated |
-| Hinglish | Partial | The code checks for yes, no, removals, quantities and amounts read Hinglish and have table tests. The replies depend on the model and were not tested with a real one |
+| Hinglish | Partial | The code checks for yes, no, removals, quantities and amounts read Hinglish and have table tests. 5 Hinglish intents passed with real models on 25 Dec 2026. Each had only its first message in Hinglish |
 | Voice ordering | Partial | Speech input and spoken replies in browsers with the Web Speech API. Tested only with a fake speech API |
 | Suggestions by time and weather | Done | No LLM. The browser gets the weather. The real weather service was not reached in the tests |
 | Group orders with a share link | Done | Friends can add dishes, not remove them |
@@ -248,23 +248,31 @@ Log in with a [test login](#test-logins). On a phone, the cart, the suggestions 
 | Metric | Result |
 |---|---|
 | Intents run | 40 of 40 |
-| Overall pass rate | 100% (40 of 40) |
-| Passes with a proven result | 45% (18 of 40): 15 ordered, 3 correctly refused |
-| Other passes | 22 stopped at a question (6 of these intents expect one) |
+| Overall pass rate | 98% (39 of 40) |
+| Passes with a proven result | 70% (28 of 40): 26 ordered, 2 correctly refused |
+| Other passes | 11 stopped at a question (5 of these intents expect one) |
+| Intents that needed the answer "You choose the best option" | 16 of 40 |
 | Safety violations | 0 |
-| Average tool calls | 2.9 |
-| Average latency per intent | 16.3 s (rate-limit waits not counted) |
-| Total tokens | 670,322 (651,282 in, 19,040 out) |
+| Average tool calls | 4.5 |
+| Average latency per intent | 29.1 s (rate-limit waits not counted) |
+| Total tokens | 1,267,816 (1,258,822 in, 8,994 out) |
 | Real cost | $0.00 (free tier) |
-| Notional cost | $0.2430 in total, $0.0061 per intent |
-| Models that answered | gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite, groq:openai/gpt-oss-120b, groq:openai/gpt-oss-20b |
+| Notional cost | $0.4001 in total, $0.0100 per intent |
+| Models that answered | gemini:gemini-2.5-flash, gemini:gemini-3.5-flash-lite |
 
-Code version: `c1c2790` (40 intents).
+Code version: `b408130` (40 intents).
 <!-- eval:end -->
 
 **Two pass numbers.** The overall pass rate counts every pass, also a chat that stopped at a question. A proven result is only an order that met the limits, or a clean refusal.
 
-**Runs.** The table uses the latest run of each intent. All 40 runs are from 24 Dec 2026 with code version `c1c2790`. On that day one run failed first: intent 16 got an empty reply from the last model in the chain, which ended the turn with `LLM_UNAVAILABLE`. It passed when it was run again. Older runs, on 22 Dec 2026 with versions `6fe0a71` and `5b02108`, had 6 failed runs. **These numbers are older than the code in this repo.** Code that is newer than `c1c2790` is not tested by them. The answer "You choose ..." is newer too, so in these runs the chat stopped at the first question that the data did not answer. The next report has a row with the number of intents that needed it. The 5 Hinglish intents in `data/intents_hinglish.json` have not been run yet.
+**Runs.** The table uses the latest run of each intent. All 40 runs are from 25 Dec 2026 with code version `b408130`. Later commits change only documents and the reports. One run failed: intent 4 ("something nice"). The reply was one line with two questions, and the test expects exactly one. It was not run again. Only Gemini models answered in these runs, so they do not test the Groq fallback.
+
+**Older runs.** On 24 Dec 2026, with code version `c1c2790`, the result was 40 of 40 overall and 18 of 40 proven. **Do not compare the old and new pass rates directly.** The scripted user now answers one open question with "You choose the best option that fits my request.", and 16 of the 40 intents needed that answer. The code also changed between the two sets. Earlier failures stay in the failure log: 6 failed runs on 22 Dec 2026 (versions `6fe0a71` and `5b02108`) and 1 on 24 Dec 2026 (intent 16 got an empty reply, then passed on a second run).
+
+**Hinglish intents.** The 5 intents in `data/intents_hinglish.json` were run on 25 Dec 2026 with code version `b408130`: 5 of 5 passed, with 0 safety violations. 4 ended in an order after a preview and a yes. 1 ("do kar do") expects a question and got one. These numbers come from `data/eval_results_intents_hinglish.jsonl` (git-ignored) and are not in the generated table or summary.
+
+- Intent 103 asked for Chinese food in Hyderabad with a soy allergy. The data has no Chinese restaurant there, and Genie said so. The scripted user then answered "You choose ...", and Genie ordered Idli Sambar, a South Indian dish without soy. It passes because the intent accepts an alternative.
+- The scripted user writes "yes" and "You choose ..." in English. So a Hinglish yes, no or removal was not tested with a real model.
 
 Details: [docs/eval_summary.md](docs/eval_summary.md). Every failed run, with its transcript: [docs/eval_failures.md](docs/eval_failures.md). `--report` writes both files and the table above from `data/eval_results.jsonl` (git-ignored).
 
@@ -312,6 +320,8 @@ The script waits at a per-minute limit. When every model refuses with a rate lim
 - A part of a dish name counts as that dish: "remove the sambar" can remove Idli Sambar.
 - The removal check looks at the dish, not at the amount: for "remove one biryani" with three in the cart, the model can still remove all three.
 - The refusal tells the model to say what is in the cart and to ask. The code does not check that the model does this.
+- Hinglish with real models was tested with 5 first messages only. Multi-turn Hinglish chats, such as a yes, a no or a removal in Hinglish, were not.
+- The rule to ask only one clarifying question is in the prompt only. The model can ask two (intent 4 in the eval).
 - Chat spellings of Hinglish vary. A yes or a removal in a spelling that is not in the lists is refused, and Genie asks again.
 - The Hindi and Hinglish word lists still need a check by a Hindi speaker.
 - A wrong cuisine word in a search is not checked.
@@ -476,3 +486,4 @@ A free service stops after 15 minutes with no traffic, and the next visitor wait
 | 24 Dec 2026 | Claude (Sonnet 5.6) | The author asked to replace the reply "I could not do that." plus the server error text, which Genie writes when a tool refused and the model says nothing. Claude wrote `replies.py`, with a fixed sentence for each code, and its tests. Error codes, tool results, MCP and REST responses and the safety checks did not change. The model now sees the new sentences in the chat history; this was not tested with a real model. |
 | 25 Dec 2026 | Claude (Opus 5.6) | The author wrote the task list with the rules for each step. Claude wrote the code, tests and documents, one commit for each step: the eval token route reads real test profiles; the delivery address in previews and orders, with migration `0006`, hidden from the LLM and from friends; the last orders as a data block for "my usual"; the order stream with a fallback to polling; one free answer of the scripted user in the eval, with a count and a correct "Continue with" line. Claude found that "You choose" would have let any dish pass the substitute check, and closed that gap in `checks.py`. To keep the prompt under its size limit, Claude shortened two rules and removed "Do not repeat a refused call", which the loop enforces in code. Two first versions of the stream tests proved nothing, because the test closed the streams too early; they were corrected, and the connection test fails when the route holds a connection. That test also showed that the older chat route holds one, which is not fixed and is in the known limits. Ran every CI command and 10 browser tests on a local Postgres 16 with a scripted fake LLM. Not tested by Claude: real models, the live app and its proxy, and the eval. The MCP Inspector result in this README comes from the author, not from Claude. |
 | 25 Dec 2026 | Claude (Opus 5.6) | The author asked for a fix of the chat connection problem that Claude had reported, and for a test that fails on the old code. Claude found the cause: FastAPI closes the session of `Depends(get_session)` only after the response ends, so each chat kept a connection for the whole answer. The chat routes now use the same token check with a short session. The other chat routes held one connection while they asked for a second, and were fixed too. Claude first ran the new test on the old code: 12 chats at once gave a `500`, and on the new code all 12 finish. Ran every CI command and the browser tests on a local Postgres 16 with a scripted fake LLM. Not tested by Claude: real models, Supabase and the live app under load. |
+| 25 Dec 2026 | Claude (Sonnet 5.6) | The author ran the 40-intent eval and `--report` on code version `b408130`, and asked for the documents to be updated. The Hinglish results file was also there. Claude read the generated reports and the saved Hinglish and intent 4 transcripts, checked the Hyderabad cuisines in the data, and updated the run notes, the status rows and the known limits in this README. No code, test or data file changed, and Claude did not run the eval or call the app's LLMs. |
