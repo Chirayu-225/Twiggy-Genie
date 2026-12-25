@@ -386,7 +386,7 @@ A `HttpOnly` cookie is safer against XSS. It needs a second auth path and CSRF p
 |---|---|
 | Choice | Search shows the user's city by default, but `add_to_cart` does not check the city |
 | Reason | The dataset notes say that the automated tests use fixed ids such as `D0001`. `D0001` is in Bengaluru, so a test user of another city must be able to add it |
-| Cost | An order from another city is accepted. The ETA is then very large, and the preview has no separate warning |
+| Cost | An order from another city is accepted, with a very large ETA. The preview warns: the first warning names both cities and the delivery time. It blocks nothing and asks for no extra confirmation |
 
 ### Free-tier limits
 

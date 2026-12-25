@@ -174,6 +174,24 @@ test("the preview card and the order card show the address of the profile", asyn
   await expect(page.locator("aside").getByRole("region", { name: /^Order #/ })).toContainText("Deliver to: 12 MG Road, Bengaluru");
 });
 
+test("the preview card shows the warning for a restaurant in another city", async ({ page }) => {
+  await signUp(page, "city");
+  await page.goto("/profile");
+  await page.getByLabel("City").selectOption("Mumbai");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await page.goto("/chat");
+  await say(page, "Add a masala dosa please"); // the restaurant is in Bengaluru
+  await expect(page.getByText("Added one Mysore Masala Dosa to your cart.")).toBeVisible();
+  await say(page, "preview");
+  const preview = page.getByRole("region", { name: /Order preview/ });
+  await expect(preview.getByRole("listitem").filter({ hasText: "⚠" }).first()).toHaveText(
+    /^⚠ Different city: Chaat Hub 1 is in Bengaluru, but your city is Mumbai\. Delivery takes about \d+ h \d+ min\. Check this before you say yes\.$/,
+  );
+  await preview.getByRole("button", { name: "Yes, place order" }).click();
+  await expect(page.locator("aside").getByRole("region", { name: /^Order #/ })).toBeVisible();
+});
+
 /** Adds a dish, previews it and orders it. Returns the order card. */
 async function placeOrder(page: Page) {
   await say(page, "Add a masala dosa please");

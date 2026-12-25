@@ -388,6 +388,18 @@ def test_over_the_budget_needs_extra_confirm(base_url, new_token):
     assert run(base_url, new_token(budget=300), steps) == (True, "EXTRA_CONFIRMATION_REQUIRED", "PLACED")
 
 
+def test_preview_warns_about_another_city_and_the_order_still_works(base_url, new_token):
+    async def steps(client):
+        await client.call_tool("add_to_cart", {"dish_id": "D0026"})  # R002, Mumbai; the user is in Bengaluru
+        preview = ok(await client.call_tool("preview_order", {}))
+        placed = ok(await client.call_tool("place_order", {"confirmation_id": preview["confirmation_id"]}))
+        return preview["warnings"], placed["status"]
+
+    warnings, status = run(base_url, new_token(), steps)
+    assert warnings[0].startswith("Different city: ") and "is in Mumbai, but your city is Bengaluru." in warnings[0]
+    assert status == "PLACED"
+
+
 def test_over_2000_needs_extra_confirm(base_url, new_token):
     async def steps(client):
         await client.call_tool("add_to_cart", {"dish_id": DOSA, "qty": 6})  # 2058

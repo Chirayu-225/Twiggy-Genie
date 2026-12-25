@@ -314,6 +314,46 @@ def test_preview_contents(client, make_user):
     assert code(client.post("/api/orders/preview", headers=make_user())) == "CART_EMPTY"
 
 
+def city_warning(p, user_city):
+    """The expected text, with the time worked out from the preview ETA."""
+    restaurant = next(r for r in RESTAURANTS if r["id"] == p["restaurant_id"])
+    hours, minutes = divmod(p["eta_minutes"], 60)
+    time = f"{hours} h {minutes} min" if hours else f"{minutes} min"
+    return (f"Different city: {restaurant['name']} is in {restaurant['city']}, but your city is {user_city}. "
+            f"Delivery takes about {time}. Check this before you say yes.")
+
+
+def test_another_city_gives_a_warning_first_and_no_block(client, make_user):
+    h = make_user()  # Bengaluru
+    assert add(client, h, MUMBAI_DISH).status_code == 200
+    p = preview(client, h)
+    assert p["warnings"] == [city_warning(p, "Bengaluru"), NO_ADDRESS]
+    assert p["requires_extra_confirmation"] is False
+    assert place(client, h, p["confirmation_id"]).status_code == 201
+
+
+def test_the_same_city_gives_no_city_warning(client, make_user):
+    h = make_user(city="Mumbai")
+    add(client, h, MUMBAI_DISH)
+    assert preview(client, h)["warnings"] == [NO_ADDRESS]
+
+
+def test_another_city_above_the_budget_keeps_the_second_yes(client, make_user):
+    h = make_user(budget=100)
+    add(client, h, MUMBAI_DISH)
+    p = preview(client, h)
+    budget = f"Total ₹{p['total']} is above the budget of ₹100. A second yes is needed before the order."
+    assert p["warnings"] == [city_warning(p, "Bengaluru"), budget, NO_ADDRESS]
+    assert p["requires_extra_confirmation"] is True
+    assert code(place(client, h, p["confirmation_id"])) == "EXTRA_CONFIRMATION_REQUIRED"
+    assert place(client, h, p["confirmation_id"], extra_confirm=True).status_code == 201
+
+
+@pytest.mark.parametrize("minutes,text", [(45, "45 min"), (59, "59 min"), (60, "1 h 0 min"), (2234, "37 h 14 min")])
+def test_the_time_in_the_city_warning(minutes, text):
+    assert orders_service._duration(minutes) == text
+
+
 def set_address(client, h, address):
     profile = client.get("/api/profile", headers=h).json() | {"address": address}
     assert client.put("/api/profile", headers=h, json=profile).status_code == 200

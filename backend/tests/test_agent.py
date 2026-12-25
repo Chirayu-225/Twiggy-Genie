@@ -213,6 +213,20 @@ def test_place_after_a_yes_in_a_new_turn_works(http, user):
     assert orders(http, h)[0]["status"] == "PLACED"
 
 
+def test_the_city_warning_reaches_the_model_and_the_card(http, user):
+    h = user()  # Bengaluru; D0026 is in Mumbai
+    llm = ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": "D0026"})), use(("preview_order", {})), say("It is in Mumbai. Yes?"),
+        place(), say("Ordered."),
+    ])
+    use_llms(llm)
+    first = chat(http, h, "Order it")
+    card = [d for k, d in first if k == "tool_result" and d["name"] == "preview_order"][0]["data"]
+    assert card["warnings"][0].startswith("Different city: ")
+    assert last_tool_data(llm.seen[2], "preview_order")["warnings"] == card["warnings"]
+    assert results(chat(http, h, "yes", conversation_id(first))) == [("place_order", None)]
+
+
 def test_over_2000_needs_a_second_confirmation(http, user):
     h = user(budget=5000)
     use_llms(ScriptedLLM("fake-a", [

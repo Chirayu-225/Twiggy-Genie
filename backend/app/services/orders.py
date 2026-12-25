@@ -51,7 +51,7 @@ class PreviewOut(BaseModel):
     budget_warning: str | None
     requires_extra_confirmation: bool
     delivery_address: str | None  # from the profile
-    warnings: list[str]  # budget, extra-confirmation and address notes, ready to show to the user
+    warnings: list[str]  # city, extra-confirmation and address notes, ready to show to the user
     extra_confirmation_threshold: int = EXTRA_CONFIRMATION_THRESHOLD
 
 
@@ -119,6 +119,21 @@ def _checked_cart(session: Session, user: User) -> CheckedCart:
     )
 
 
+def _duration(minutes: int) -> str:
+    hours, rest = divmod(minutes, 60)
+    return f"{hours} h {rest} min" if hours else f"{rest} min"
+
+
+def _city_warnings(restaurant: Restaurant, user: User, eta_minutes: int) -> list[str]:
+    """A warning only: an order from another city stays allowed, so test users can use the fixed dish ids."""
+    if restaurant.city == user.city:
+        return []
+    return [
+        f"Different city: {restaurant.name} is in {restaurant.city}, but your city is {user.city}. "
+        f"Delivery takes about {_duration(eta_minutes)}. Check this before you say yes."
+    ]
+
+
 def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
     """Summary of the cart and a new confirmation id. Older open ids of this user are voided."""
     lock_user(session, user)
@@ -150,7 +165,8 @@ def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
         requires_extra_confirmation=bool(reasons),
         delivery_address=address,
         # A missing address does not block the order: the test users of the eval token route have none.
-        warnings=[f"{reason}. A second yes is needed before the order." for reason in reasons]
+        warnings=_city_warnings(checked.restaurant, user, checked.eta_minutes)  # first: the user must see it
+        + [f"{reason}. A second yes is needed before the order." for reason in reasons]
         + ([] if address else [NO_ADDRESS]),
     )
 
