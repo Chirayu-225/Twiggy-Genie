@@ -354,7 +354,8 @@ def test_429_switches_to_the_next_model(http, user):
     assert usage["providers"] == ["gemini:g-1:error", "groq:q-1:ok"]
     assert (usage["provider"], usage["model"]) == ("groq", "q-1")
     with SessionLocal() as session:
-        rows = session.scalars(select(LLMCall).where(LLMCall.conversation_id == conversation_id(events))).all()
+        rows = session.scalars(select(LLMCall).where(LLMCall.conversation_id == conversation_id(events))
+                               .order_by(LLMCall.id)).all()
     assert [(r.model, r.status) for r in rows] == [("g-1", "error"), ("q-1", "ok")]
 
 
