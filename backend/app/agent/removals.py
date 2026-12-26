@@ -38,7 +38,7 @@ def _any(phrases: str) -> str:
 
 _NOT = "not|dont|do not|does not|doesnt|didnt|never|mat|nahi|nahin|nai|nhi|नहीं|नही|मत"
 _WANT = "want|need|chahiye|chahie|chaiye|चाहिए|चाहिये"
-_SWAP = "swap|replace|change|exchange|switch|substitute|badal|badlo|badalo|बदल|बदलो"
+_SWAP = "swap out|switch out|swap|replace|change|exchange|switch|substitute|badal|badlo|badalo|बदल|बदलो"
 _REST = r"([^|]*?)"  # words inside one clause
 _ONE_TO_FIVE = "one|two|three|four|five|another|ek|do|teen|char|chaar|paanch|panch|एक|दो|तीन|चार|पाँच|पांच"
 
@@ -55,6 +55,7 @@ _RULES: list[tuple[re.Pattern[str], str]] = [(re.compile(p), r) for p, r in [
     (rf"{_REST} {_any('badal ke|badal kar|badalkar|hata ke|hata kar|hatakar|hatake|nikal ke|nikal kar|बदल के|बदल कर|हटा के|हटा कर|हटाकर')}([^|]*)",
      r" SWAP \1 | ADD \2 "),
     (rf"(?<= )(?:mat|मत) {_any('bhejo|bhejna|bhej|dena|do|lao|laana|lana|daalo|dalo|daalna|dalna|भेजो|भेजना|देना|दो|लाओ|लाना|डालो|डालना')}", "REMOVE"),
+    (rf"(?<= )(swap|switch) {_REST} out(?= )", r"\1 \2"),  # "swap the paneer out"
     (_any("and|aur|or else|but|lekin|magar|par|then|phir|also|plus|और|लेकिन|मगर|पर|फिर"), "|"),
     (_any("leave out|take out|get rid of|hata|hatao|hatado|hta|htao|htado|hatwa|hatwao|hatana|hataiye|hata dena|nikal|nikalo|nikaal|nikaalo|nikaldo"
           "|remove|removing|delete|deleting|drop|discard|skip|cancel|without|minus|bina|हटा|हटाओ|हटाइए|हटाइये|हटाना|हटादो"

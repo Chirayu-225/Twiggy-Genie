@@ -247,7 +247,8 @@ def test_an_intent_that_stops_half_way_is_not_saved():
 
 
 def test_an_intent_too_large_for_todays_models_is_put_off_and_the_run_goes_on():
-    small = Script("small", ("get_menu", {"restaurant_id": safe_dish(1).restaurant_id}), "Two of what?")
+    # Intent 7 has no time limit, so its menu is not filtered and stays large.
+    small = Script("small", ("get_menu", {"restaurant_id": safe_dish(7).restaurant_id}), "Two of what?")
     small.tokens_in = 2000  # about 0.3 tokens per character, so the menu makes the next request too large
     big = Script("big-model")
     limiter = RateLimiter({"groq": Limits(tpm=4000)}, load=lambda *_: [])
@@ -255,8 +256,8 @@ def test_an_intent_too_large_for_todays_models_is_put_off_and_the_run_goes_on():
     limiter.mark_exhausted("gemini", "big-model", None)
     router = EvalRouter([big, small], limiter, say=lambda _: None)
     results: list[dict] = []
-    left = run_all([INTENTS[1], INTENTS[11]], router, results.append, say=lambda _: None)
-    assert left == [1] and [r["intent_id"] for r in results] == [11]
+    left = run_all([INTENTS[7], INTENTS[11]], router, results.append, say=lambda _: None)
+    assert left == [7] and [r["intent_id"] for r in results] == [11]
     assert router.stop is None and router.skipped_until is not None and big.n == 0
 
 

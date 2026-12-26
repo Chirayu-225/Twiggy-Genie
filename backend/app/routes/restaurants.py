@@ -41,10 +41,11 @@ def get_menu(
     exclude_allergens: list[Allergen] = Query(default=[]),
     jain_only: bool = False,
     max_spice: int | None = Query(None, ge=0, le=5),
+    max_eta: int | None = Query(None, ge=1),
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> service.MenuOut:
     return service.get_menu(
         session, user, restaurant_id, veg_type=veg_type, max_price=max_price,
-        exclude_allergens=exclude_allergens, jain_only=jain_only, max_spice=max_spice,
+        exclude_allergens=exclude_allergens, jain_only=jain_only, max_spice=max_spice, max_eta=max_eta,
     )

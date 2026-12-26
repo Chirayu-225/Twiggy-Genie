@@ -262,7 +262,9 @@ If the profile has no address, `delivery_address` is `null` and a warning asks f
 
 ETA is the longest preparation time in the order plus travel time. Travel is the straight line from the centre of the user's city to the restaurant at 20 km/h.
 
-The search uses another estimate: the average preparation time of all dishes of the restaurant plus the same travel time. The `max_eta` filter of `search_restaurants` uses it. So a restaurant can pass a 30 minute search, and the preview of an order with a slow dish can show more than 30 minutes. The preview shows this real ETA before the yes, but does not warn that it is above the limit. The next improvement is a per-dish ETA in `get_menu`.
+`get_menu` gives every dish its own ETA with the same formula, and its `max_eta` filter keeps the dishes within the limit. `preview_order` takes `max_eta` too: a slower order gets a warning with the limit, the real ETA and the slow dishes. It is a warning only; the confirmation rules do not change. The search still uses an estimate, the average preparation time of all dishes of the restaurant plus the travel time, so it is a first filter and not a promise.
+
+In Genie the model does not choose the limit. `backend/app/agent/timelimit.py` reads the latest time limit from the user's messages since the last order, and the loop puts it into `get_menu` and `preview_order`, or removes the model's value if the user gave none.
 
 ### What the server does not know
 
@@ -282,6 +284,7 @@ The loop checks what the model does, not only what the prompt asks:
 - At most 8 tool calls for one user message.
 - A refused call is not sent again in the same turn.
 - A search limit that neither the user nor the profile gave is removed.
+- The time limit of `get_menu` and `preview_order` comes from the user's words (`timelimit.py`), never from the model.
 - A different dish is not added in place of a named dish before the user agrees. "You choose" agrees only to a dish that Genie's last reply named (`unoffered_choice` in `checks.py`).
 - A dish is removed or reduced, and the cart is cleared, only if the user clearly asked for it (see below).
 - An answer with a price that no tool returned is taken back, with one retry.
@@ -367,7 +370,7 @@ Eight descriptions in the dataset hold instructions for an AI. `sanitizer.py` ma
 |---|---|
 | Choice | MCP tools and REST routes call the same services, and the services call the pure functions in `guardrails.py` |
 | Reason | One copy of each rule, the same result on both doors, and tests without a database for the rules |
-| Cost | The Genie-only checks (clear yes, removal, invented price, substitute, unstated limit) are not in this layer, so an outside agent does not get them |
+| Cost | The Genie-only checks (clear yes, removal, invented price, substitute, unstated limit, time limit from the user's words) are not in this layer, so an outside agent does not get them |
 
 The budget of the profile is not a block. A total above it needs a second yes, as a total above ₹2000 does. A hard block would stop a user who wants to pay more this once.
 

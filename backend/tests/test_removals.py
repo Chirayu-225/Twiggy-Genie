@@ -154,3 +154,20 @@ def test_a_long_message_is_not_clear_and_does_not_hang(words):
     assert words == 15 or removable(text, ONE) == set()
     removable(text, ONE, last_reply=text + "?", previous=text)
     assert time.monotonic() - started < 1
+
+
+@pytest.mark.parametrize("message", [
+    "swap out the paneer", "can you swap out the paneer?", "switch out the paneer", "swap the paneer out",
+    "swap out the paneer for something milder", "switch out the paneer with a dal", "please switch the paneer out",
+    "swap out the paneer for dal makhani",
+])
+def test_swap_out_and_switch_out_allow_the_named_dish(message):
+    assert removable(message, ["Paneer Tikka", "Dal Makhani"]) == {0}
+
+
+@pytest.mark.parametrize("message", [
+    "don't swap out the paneer", "do not switch out the paneer", "dont swap the paneer out",
+    "never switch the paneer out", "swap out", "swap out the naan",
+])
+def test_swap_out_with_a_no_or_an_unknown_dish_allows_nothing(message):
+    assert removable(message, ["Paneer Tikka", "Dal Makhani"]) == set()

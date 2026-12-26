@@ -51,7 +51,7 @@ class PreviewOut(BaseModel):
     budget_warning: str | None
     requires_extra_confirmation: bool
     delivery_address: str | None  # from the profile
-    warnings: list[str]  # city, extra-confirmation and address notes, ready to show to the user
+    warnings: list[str]  # city, time limit, extra-confirmation and address notes, ready to show to the user
     extra_confirmation_threshold: int = EXTRA_CONFIRMATION_THRESHOLD
 
 
@@ -77,6 +77,7 @@ class CheckedCart:
     total: int
     hash: str
     eta_minutes: int
+    km: float  # from the centre of the user's city to the restaurant
 
 
 def simulated_status(status: str, placed_at: datetime, now: datetime, stage_seconds: int) -> str:
@@ -116,6 +117,7 @@ def _checked_cart(session: Session, user: User) -> CheckedCart:
         total=sum(dish.price * qty for dish, qty in lines),
         hash=cart_hash(restaurant.id, [(dish.id, qty) for dish, qty in lines]),
         eta_minutes=order_eta(max(dish.prep_minutes for dish, _ in lines), km),
+        km=km,
     )
 
 
@@ -134,8 +136,21 @@ def _city_warnings(restaurant: Restaurant, user: User, eta_minutes: int) -> list
     ]
 
 
-def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
-    """Summary of the cart and a new confirmation id. Older open ids of this user are voided."""
+def _time_warnings(checked: CheckedCart, max_eta: int | None) -> list[str]:
+    """A warning only, when the order takes longer than the limit of the caller. It names the slow dishes."""
+    if max_eta is None or checked.eta_minutes <= max_eta:
+        return []
+    times = [(dish.name, order_eta(dish.prep_minutes, checked.km)) for dish, _ in checked.lines]
+    slow = ", ".join(f"{name} ({_duration(minutes)})" for name, minutes in times if minutes > max_eta)
+    return [
+        f"Over your time limit: you asked for delivery within {_duration(max_eta)}, but this order takes about "
+        f"{_duration(checked.eta_minutes)}. Too slow: {slow}. Check this before you say yes."
+    ]
+
+
+def preview_order(session: Session, user: User, now: datetime, max_eta: int | None = None) -> PreviewOut:
+    """Summary of the cart and a new confirmation id. Older open ids of this user are voided.
+    max_eta only adds a warning; it is not stored and place_order does not see it."""
     lock_user(session, user)
     checked = _checked_cart(session, user)
     void_open_confirmations(session, user, now)
@@ -166,6 +181,7 @@ def preview_order(session: Session, user: User, now: datetime) -> PreviewOut:
         delivery_address=address,
         # A missing address does not block the order: the test users of the eval token route have none.
         warnings=_city_warnings(checked.restaurant, user, checked.eta_minutes)  # first: the user must see it
+        + _time_warnings(checked, max_eta)
         + [f"{reason}. A second yes is needed before the order." for reason in reasons]
         + ([] if address else [NO_ADDRESS]),
     )

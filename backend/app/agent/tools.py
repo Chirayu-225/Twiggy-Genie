@@ -23,11 +23,11 @@ LLM_DESCRIPTIONS = {
     "search_restaurants": "Restaurants in the user's city (or `city`), best rated first. Closed ones have is_open "
                           "false. safe_dish_count = dishes safe for the user that pass the filters. Prices in rupees. "
                           "If count is 0, explain no_results_hint.reason.",
-    "get_menu": "Dishes of one restaurant (id like R001). Offer only dishes with safe_for_user true, by dish id.",
+    "get_menu": "Dishes of one restaurant (id like R001). Offer only dishes with safe_for_user true, by dish id. The app sets max_eta.",
     "add_to_cart": "Add a dish by dish id (never a name), qty 1-20. Adds to any qty already in the cart.",
     "view_cart": "The cart: items with dish ids, and total.",
     "preview_order": "Check the cart and get a confirmation_id (10 min, single use). Show the summary and wait "
-                     "for the user's yes. The user's screen shows the delivery address; you do not get it.",
+                     "for the user's yes. The user's screen shows the delivery address; you do not get it. The app sets max_eta.",
     "place_order": "Place the order with the confirmation_id from preview_order, only after the user said yes. "
                    "extra_confirm true only after a second yes, for a total above the budget or ₹2000.",
     "track_order": "Status and ETA of one of the user's orders.",

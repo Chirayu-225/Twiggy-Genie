@@ -16,6 +16,8 @@ Rules enforced here in code, not only in the prompt:
    more try. If that fails too, a fixed text replaces the answer.
 8. remove_from_cart, clear_cart and a lower quantity run only for dishes that the user clearly asked to
    remove or reduce (removals.py). Otherwise the model must say what is in the cart and ask.
+9. The delivery time limit of get_menu and preview_order comes from the user's words (timelimit.py), never
+   from the model. It holds until the user changes or cancels it, or places an order.
 At most `max_steps` tool calls run per user message.
 """
 
@@ -31,6 +33,7 @@ from app.agent.checks import drop_unstated_limits, invented_prices, is_clear_yes
 from app.agent.llm import CallRecord, Completion, LLMError, LLMRouter, ToolCall
 from app.agent.removals import removable
 from app.agent.replies import refusal_reply
+from app.agent.timelimit import apply_time_limit, time_limit
 from app.agent.tools import MCPToolbox, ToolOutcome
 from app.config import settings
 from app.models import ChatMessage
@@ -232,8 +235,12 @@ class Agent:
         except ValueError:
             args = None
         removed: dict[str, Any] = {}
+        limit: int | None = None
         if isinstance(args, dict):
+            since_order = max(1, turn - state.get("order_turn", 0))  # one user message per turn
+            limit, cancelled = time_limit(self.user_texts[-since_order:])
             args, removed = drop_unstated_limits(call.name, args, self.user_texts, self.budget)
+            args, removed = apply_time_limit(call.name, args, removed, limit, cancelled)
         yield event("tool_call", id=call.id, name=call.name, arguments=args if isinstance(args, dict) else call.arguments)
 
         key = call.name + json.dumps(args, sort_keys=True)
@@ -260,6 +267,11 @@ class Agent:
                 "limits_removed": removed,
                 "limits_note": "Neither the user nor the profile gave these limits, so this result does not use them. "
                                "If the user did give one in words, choose within it yourself.",
+            }
+        if call.name == "get_menu" and limit is not None and not outcome.is_error:
+            outcome.data = outcome.data | {
+                "time_limit_note": f"The user's time limit is {limit} minutes, so only dishes within it are listed. "
+                                   "A dish that is missing can be only too slow.",
             }
         if outcome.is_error:
             refused.add(key)

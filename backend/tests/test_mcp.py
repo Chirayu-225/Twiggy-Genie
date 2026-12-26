@@ -400,6 +400,26 @@ def test_preview_warns_about_another_city_and_the_order_still_works(base_url, ne
     assert status == "PLACED"
 
 
+def test_get_menu_and_preview_take_a_time_limit(base_url, new_token):
+    async def steps(client):
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+        full = ok(await client.call_tool("get_menu", {"restaurant_id": "R001"}))
+        etas = [d["eta_minutes"] for d in full["dishes"]]
+        none = ok(await client.call_tool("get_menu", {"restaurant_id": "R001", "max_eta": min(etas) - 1}))
+        slow = max(full["dishes"], key=lambda d: d["eta_minutes"])
+        await client.call_tool("add_to_cart", {"dish_id": slow["id"]})
+        preview = ok(await client.call_tool("preview_order", {"max_eta": min(etas)}))
+        placed = ok(await client.call_tool("place_order", {"confirmation_id": preview["confirmation_id"]}))
+        return tools, min(etas), none, slow, preview, placed
+
+    tools, fastest, none, slow, preview, placed = run(base_url, new_token(budget=5000), steps)
+    for name in ("get_menu", "preview_order"):
+        assert "max_eta" in tools[name].input_schema["properties"] and "max_eta" in tools[name].description
+    assert none["dishes"] == [] and f"takes {fastest} minutes" in none["no_results_hint"]["reason"]
+    assert preview["warnings"][0].startswith("Over your time limit: ") and slow["name"] in preview["warnings"][0]
+    assert preview["eta_minutes"] == slow["eta_minutes"] and placed["status"] == "PLACED"
+
+
 def test_over_2000_needs_extra_confirm(base_url, new_token):
     async def steps(client):
         await client.call_tool("add_to_cart", {"dish_id": DOSA, "qty": 6})  # 2058

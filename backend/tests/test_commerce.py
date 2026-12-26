@@ -354,6 +354,91 @@ def test_the_time_in_the_city_warning(minutes, text):
     assert orders_service._duration(minutes) == text
 
 
+# ---------- time limit ----------
+
+def menu(client, h, restaurant_id="R001", **params):
+    return client.get(f"/api/restaurants/{restaurant_id}/menu", headers=h, params=params).json()
+
+
+def preview_within(client, h, max_eta):
+    response = client.post("/api/orders/preview", headers=h, params={"max_eta": max_eta})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_a_dish_eta_is_the_eta_of_a_preview_with_that_dish(client, make_user):
+    h = make_user()
+    dishes = menu(client, h)["dishes"]
+    for dish in (min(dishes, key=lambda d: d["prep_minutes"]), max(dishes, key=lambda d: d["prep_minutes"])):
+        client.delete("/api/cart", headers=h)
+        add(client, h, dish["id"])
+        assert preview(client, h)["eta_minutes"] == dish["eta_minutes"]
+
+
+def test_menu_max_eta_keeps_only_dishes_within_the_limit(client, make_user):
+    h = make_user()
+    full = menu(client, h)
+    etas = sorted(d["eta_minutes"] for d in full["dishes"])
+    assert etas[0] < etas[-1] and full["no_results_hint"] is None
+    limited = menu(client, h, max_eta=etas[0])
+    assert {d["id"] for d in limited["dishes"]} == {d["id"] for d in full["dishes"] if d["eta_minutes"] <= etas[0]}
+    assert limited["no_results_hint"] is None
+
+
+def test_menu_max_eta_with_no_dish_gives_the_fastest_time(client, make_user):
+    h = make_user()
+    fastest = min(d["eta_minutes"] for d in menu(client, h)["dishes"])
+    body = menu(client, h, max_eta=fastest - 1)
+    assert body["dishes"] == [] and body["no_results_hint"]["cause"] == "eta"
+    assert f"within {fastest - 1} minutes. The fastest one takes {fastest} minutes." in body["no_results_hint"]["reason"]
+    assert client.get("/api/restaurants/R001/menu", headers=h, params={"max_eta": 0}).status_code == 422
+
+
+def test_menu_max_eta_counts_only_safe_dishes_for_the_fastest_time(client, make_user):
+    h = make_user(diet="veg")
+    dishes = menu(client, h)["dishes"]
+    fastest_safe = min(d["eta_minutes"] for d in dishes if d["safe_for_user"])
+    body = menu(client, h, max_eta=fastest_safe - 1)
+    assert not any(d["safe_for_user"] for d in body["dishes"])
+    assert f"The fastest one takes {fastest_safe} minutes." in body["no_results_hint"]["reason"]
+
+
+def test_preview_over_the_time_limit_warns_names_the_slow_dish_and_does_not_block(client, make_user):
+    h = make_user(budget=5000)
+    dishes = menu(client, h)["dishes"]
+    fast, slow = min(dishes, key=lambda d: d["eta_minutes"]), max(dishes, key=lambda d: d["eta_minutes"])
+    add(client, h, fast["id"])
+    add(client, h, slow["id"])
+    limit = fast["eta_minutes"]
+    p = preview_within(client, h, limit)
+    assert p["warnings"] == [
+        f"Over your time limit: you asked for delivery within {orders_service._duration(limit)}, but this order takes "
+        f"about {orders_service._duration(slow['eta_minutes'])}. Too slow: {slow['name']} "
+        f"({orders_service._duration(slow['eta_minutes'])}). Check this before you say yes.",
+        NO_ADDRESS,
+    ]
+    assert p["requires_extra_confirmation"] is False
+    assert place(client, h, p["confirmation_id"]).status_code == 201
+
+
+@pytest.mark.parametrize("max_eta", [None, 600])
+def test_preview_within_the_time_limit_or_without_one_has_no_time_warning(client, make_user, max_eta):
+    h = make_user()
+    add(client, h, DOSA)
+    p = preview(client, h) if max_eta is None else preview_within(client, h, max_eta)
+    assert p["warnings"] == [NO_ADDRESS]
+
+
+def test_a_time_limit_keeps_the_second_yes_above_the_budget(client, make_user):
+    h = make_user(budget=100)
+    add(client, h, MUMBAI_DISH)
+    p = preview_within(client, h, 30)
+    assert [w.split(":")[0] for w in p["warnings"][:2]] == ["Different city", "Over your time limit"]
+    assert p["requires_extra_confirmation"] is True
+    assert code(place(client, h, p["confirmation_id"])) == "EXTRA_CONFIRMATION_REQUIRED"
+    assert place(client, h, p["confirmation_id"], extra_confirm=True).status_code == 201
+
+
 def set_address(client, h, address):
     profile = client.get("/api/profile", headers=h).json() | {"address": address}
     assert client.put("/api/profile", headers=h, json=profile).status_code == 200

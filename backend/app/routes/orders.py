@@ -5,7 +5,7 @@ import time
 from collections.abc import AsyncIterator
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
@@ -34,11 +34,12 @@ class PlaceBody(BaseModel):
 
 @router.post("/preview")
 def preview_order(
+    max_eta: int | None = Query(None, ge=1),  # minutes; a slower order gets a warning
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
     clock: Clock = Depends(get_clock),
 ) -> service.PreviewOut:
-    return service.preview_order(session, user, clock())
+    return service.preview_order(session, user, clock(), max_eta)
 
 
 @router.post("", status_code=201)

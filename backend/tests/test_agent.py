@@ -227,6 +227,71 @@ def test_the_city_warning_reaches_the_model_and_the_card(http, user):
     assert results(chat(http, h, "yes", conversation_id(first))) == [("place_order", None)]
 
 
+def test_code_puts_the_users_time_limit_into_menu_and_preview(http, user):
+    h = user()
+    llm = ScriptedLLM("fake-a", [
+        # turn 1: the model sends no limit for the menu and a wrong one for the preview
+        use(("get_menu", {"restaurant_id": "R001"})), use(("add_to_cart", {"dish_id": DOSA})),
+        use(("preview_order", {"max_eta": 90})), say("Yes?"),
+        use(("preview_order", {})), say("Yes?"),             # turn 2: the limit changes
+        use(("preview_order", {"max_eta": 30})), say("Yes?"),  # turn 3: cancelled, the model still sends one
+    ])
+    use_llms(llm)
+
+    def sent(events):
+        return {d["name"]: d["arguments"].get("max_eta") for k, d in events if k == "tool_call"}
+
+    first = chat(http, h, "A dosa within 5 minutes")
+    cid = conversation_id(first)
+    assert sent(first) == {"get_menu": 5, "add_to_cart": None, "preview_order": 5}
+    menu_result = last_tool_data(llm.seen[1], "get_menu")
+    assert menu_result["dishes"] == [] and "fastest" in menu_result["no_results_hint"]["reason"]
+    assert "5 minutes" in menu_result["time_limit_note"]
+    assert last_tool_data(llm.seen[3], "preview_order")["warnings"][0].startswith("Over your time limit: ")
+    second = chat(http, h, "ok, 6 minutes then", cid)
+    assert sent(second) == {"preview_order": 6}
+    third = chat(http, h, "no time limit", cid)
+    assert sent(third) == {"preview_order": None}
+    card = [d for k, d in third if k == "tool_result"][0]["data"]
+    assert card["warnings"] == [NO_ADDRESS]
+
+
+def test_a_limit_that_the_user_never_gave_is_not_used(http, user):
+    h = user()
+    use_llms(ScriptedLLM("fake-a", [
+        use(("get_menu", {"restaurant_id": "R001", "max_eta": 5})), use(("add_to_cart", {"dish_id": DOSA})),
+        use(("preview_order", {"max_eta": 5})), say("Yes?"),
+    ]))
+    events = chat(http, h, "A dosa under 400")
+    assert [d["arguments"] for k, d in events if k == "tool_call" and d["name"] != "add_to_cart"] == [
+        {"restaurant_id": "R001"}, {}]
+    assert [d for k, d in events if k == "tool_result" and d["name"] == "preview_order"][0]["data"]["warnings"] == [NO_ADDRESS]
+
+
+def test_the_sample_intent_with_a_time_limit(http, user):
+    """Intent 1: spicy, under 300, within 30 minutes, vegetarian, no peanuts. The model is scripted."""
+    h = user(diet="veg", allergens=["peanut"])
+
+    def pick(messages):
+        dishes = [d for d in last_tool_data(messages, "get_menu")["dishes"]
+                  if d["safe_for_user"] and d["price"] <= 300 and d["spice_level"] >= 3]
+        return use(("add_to_cart", {"dish_id": dishes[0]["id"]}))
+
+    llm = ScriptedLLM("fake-a", [
+        use(("search_restaurants", {"max_eta": 30, "open_only": True, "max_price": 300})),
+        lambda messages: use(("get_menu", {"restaurant_id": next(
+            r["id"] for r in last_tool_data(messages, "search_restaurants")["restaurants"] if r["id"] == "R085")})),
+        pick, use(("preview_order", {})), say("Yes?"),
+    ])
+    use_llms(llm)
+    events = chat(http, h, "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian")
+    menu_result = last_tool_data(llm.seen[2], "get_menu")
+    assert menu_result["dishes"] and all(d["eta_minutes"] <= 30 for d in menu_result["dishes"])
+    card = [d for k, d in events if k == "tool_result" and d["name"] == "preview_order"][0]["data"]
+    assert card["eta_minutes"] <= 30 and card["total"] <= 300 and card["warnings"] == [NO_ADDRESS]
+    assert orders(http, h) == []  # nothing is ordered before a yes
+
+
 def test_over_2000_needs_a_second_confirmation(http, user):
     h = user(budget=5000)
     use_llms(ScriptedLLM("fake-a", [

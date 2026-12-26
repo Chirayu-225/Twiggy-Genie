@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.cities import canonical_city, city_centre
 from app.errors import CommerceError
-from app.eta import haversine_km, listing_eta
+from app.eta import haversine_km, listing_eta, order_eta
 from app.guardrails import Problem, diet_problem, dish_problems
 from app.models import Dish, Restaurant, User
 from app.services.common import load_profile
@@ -60,6 +60,7 @@ class DishOut(BaseModel):
     allergens: list[str]
     price: int
     prep_minutes: int
+    eta_minutes: int = Field(description="Delivery time of an order with this dish, as preview_order works it out")
     rating: float
     safe_for_user: bool
     unsafe_reasons: list[Problem]
@@ -68,6 +69,9 @@ class DishOut(BaseModel):
 class MenuOut(BaseModel):
     restaurant: RestaurantOut
     dishes: list[DishOut]
+    no_results_hint: NoResultsHint | None = Field(
+        None, description="Set only when max_eta leaves no dish that is safe for the user"
+    )
 
 
 _WORD = re.compile(r"[a-z0-9]+")
@@ -236,8 +240,10 @@ def get_menu(
     exclude_allergens: list[str] | None = None,
     jain_only: bool = False,
     max_spice: int | None = None,
+    max_eta: int | None = None,
 ) -> MenuOut:
-    """One restaurant's dishes. Each dish says if it is safe for this user's profile, and why not."""
+    """One restaurant's dishes. Each dish says if it is safe for this user's profile, and why not.
+    max_eta keeps the dishes that arrive within that many minutes."""
     prep = _average_prep()
     row = session.execute(
         select(Restaurant, prep.c.avg_prep)
@@ -259,6 +265,8 @@ def get_menu(
     if max_spice is not None:
         query = query.where(Dish.spice_level <= max_spice)
     profile = load_profile(session, user)
+    centre = city_centre(session, user.city)
+    km = haversine_km(centre[0], centre[1], restaurant.lat, restaurant.lng)
     dishes = []
     for dish in session.scalars(query.order_by(Dish.id)):
         problems = dish_problems(dish, profile.diet, profile.allergens)
@@ -272,11 +280,30 @@ def get_menu(
                 allergens=dish.allergens,
                 price=dish.price,
                 prep_minutes=dish.prep_minutes,
+                eta_minutes=order_eta(dish.prep_minutes, km),
                 rating=dish.rating,
                 safe_for_user=not problems,
                 unsafe_reasons=problems,
             )
         )
-    centre = city_centre(session, user.city)
+    hint = None
+    if max_eta is not None:
+        matching, dishes = dishes, [d for d in dishes if d.eta_minutes <= max_eta]
+        if matching and not any(d.safe_for_user for d in dishes):
+            hint = _menu_eta_hint(restaurant.name, matching, max_eta)
     safe_count = sum(d.safe_for_user for d in dishes)
-    return MenuOut(restaurant=_restaurant_out(restaurant, avg_prep, centre, safe_count), dishes=dishes)
+    return MenuOut(
+        restaurant=_restaurant_out(restaurant, avg_prep, centre, safe_count), dishes=dishes, no_results_hint=hint
+    )
+
+
+def _menu_eta_hint(name: str, matching: list[DishOut], max_eta: int) -> NoResultsHint:
+    """Says that no dish to offer arrives in time, and how fast the fastest one is."""
+    safe = [d.eta_minutes for d in matching if d.safe_for_user]
+    if safe:
+        reason = (f"No dish from {name} that fits the user's profile and filters arrives within {max_eta} minutes. "
+                  f"The fastest one takes {min(safe)} minutes.")
+    else:
+        reason = (f"No matching dish from {name} is safe for the user's diet and allergens, whatever the time. "
+                  f"The fastest matching dish takes {min(d.eta_minutes for d in matching)} minutes.")
+    return NoResultsHint(cause="eta" if safe else "safety_rules", reason=reason, filters_applied={"max_eta": max_eta})
