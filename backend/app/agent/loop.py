@@ -18,6 +18,10 @@ Rules enforced here in code, not only in the prompt:
    remove or reduce (removals.py). Otherwise the model must say what is in the cart and ask.
 9. The delivery time limit of get_menu and preview_order comes from the user's words (timelimit.py), never
    from the model. It holds until the user changes or cancels it, or places an order.
+10. A dish from another restaurant than the cart ends the turn with a fixed question (switch_question). After a
+   clear yes in the next message the loop itself clears the cart and adds the dish, before the model runs. So
+   that yes can never place an order from an older preview of the old cart.
+11. The reply language comes from the user's words (language.py), and the model gets it with every turn.
 At most `max_steps` tool calls run per user message.
 """
 
@@ -30,9 +34,10 @@ import anyio
 
 from app.agent import store
 from app.agent.checks import drop_unstated_limits, invented_prices, is_clear_yes, unagreed_substitute, unoffered_choice
+from app.agent.language import language_instruction, reply_language
 from app.agent.llm import CallRecord, Completion, LLMError, LLMRouter, ToolCall
 from app.agent.removals import removable
-from app.agent.replies import refusal_reply
+from app.agent.replies import refusal_reply, switch_question
 from app.agent.timelimit import apply_time_limit, time_limit
 from app.agent.tools import MCPToolbox, ToolOutcome
 from app.config import settings
@@ -70,6 +75,12 @@ INVENTED_PRICE_NOTE = (
 )
 INVENTED_PRICE_ANSWER = ("I could not confirm the prices for that, so I removed my answer. "
                          "Tell me a dish or a cuisine and I will search the menus.")
+
+
+CART_NOT_CLEARED_NOTE = (
+    "\n\nYour last message asked to clear the cart for a dish from another restaurant. The user did not give a plain "
+    "yes. Keep the cart, and do not try that dish again unless the user's new message asks for it."
+)
 
 
 def for_model(data: dict[str, Any]) -> dict[str, Any]:
@@ -123,6 +134,10 @@ class Agent:
         self.tool_data: list[Any] = []  # every tool result of this conversation, set by run()
         self.last_reply = ""  # Genie's last text before the user's message, set by run()
         self.cart_before: dict[str, dict[str, Any]] | None = None  # dish id -> item, before this turn changed the cart
+        self.language = "English"  # of the reply, set by run()
+        self.conflict: dict[str, Any] | None = None  # add_to_cart arguments that hit a cart of another restaurant
+        self.conflict_restaurant: str | None = None  # the restaurant of that dish
+        self.may_clear: bool | None = None  # True: the user said yes to switch_question. False: that clear_cart ran
 
     async def run(self, message: str, system_prompt: str, state: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         turn = int(state.get("turn", 0)) + 1
@@ -134,12 +149,21 @@ class Agent:
             state["extra_allowed"] = pending["cid"]
             state["extra_pending"] = None
 
+        switch = state.pop("switch_pending", None)
+        if switch and switch["turn"] != turn - 1:
+            switch = None  # the question holds for the next message only
+        agreed = bool(switch) and is_clear_yes(message)
+
         history = await in_thread(store.load_history, self.conversation_id)
+        self.user_texts = [m.content for m in history if m.role == "user"] + [message]
+        self.language = reply_language(self.user_texts, self.dish_names.values())
+        system_prompt += language_instruction(self.language)
+        self.last_reply = next((m.content for m in reversed(history) if m.role == "assistant" and m.content.strip()), "")
+        if switch and not agreed and not self._asks_to_clear([self.dish_names.get(d, d) for d in switch["cart"]]):
+            system_prompt += CART_NOT_CLEARED_NOTE
         messages = [{"role": "system", "content": system_prompt}, *map(history_message, history),
                     {"role": "user", "content": message}]
-        self.user_texts = [m.content for m in history if m.role == "user"] + [message]
         self.tool_data = [json.loads(m.content) for m in history if m.role == "tool"]
-        self.last_reply = next((m.content for m in reversed(history) if m.role == "assistant" and m.content.strip()), "")
         await in_thread(store.add_message, self.conversation_id, turn, "user", message)
 
         usage = {"llm_calls": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": 0, "cost": 0.0,
@@ -163,16 +187,20 @@ class Agent:
         price_retry_used = False
         try:
             tools = await self.toolbox.openai_tools()
+            planned = await self._switch_restaurant(switch, turn) if agreed else None
             while True:
                 await in_thread(store.renew_lease, self.conversation_id)  # this turn is still running
                 completion: Completion | None = None
                 streamed = False
-                async for item in self.router.stream(messages, tools, record):
-                    if isinstance(item, str):
-                        streamed = True
-                        yield event("text_delta", text=item)
-                    else:
-                        completion = item
+                if planned:  # the calls that the user agreed to: no model is asked
+                    completion, planned = planned, None
+                else:
+                    async for item in self.router.stream(messages, tools, record):
+                        if isinstance(item, str):
+                            streamed = True
+                            yield event("text_delta", text=item)
+                        else:
+                            completion = item
                 if completion.text and not streamed:  # text that came only in the final result
                     yield event("text_delta", text=completion.text)
                 if not completion.tool_calls and (
@@ -195,8 +223,8 @@ class Agent:
                 if not completion.tool_calls:
                     break
 
-                stopped = False
-                for call in completion.tool_calls:
+                stopped, question = False, ""
+                for n, call in enumerate(completion.tool_calls):
                     if steps >= self.max_steps:
                         stopped = True
                         outcome = refusal("LOOP_STEP_LIMIT", "Not run: the step limit for this message was reached.")
@@ -205,6 +233,20 @@ class Agent:
                     steps += 1
                     async for item in self._run_call(call, turn, state, refused, tool_errors, messages):
                         yield item
+                    if self.conflict is not None:
+                        rest = completion.tool_calls[n + 1:]
+                        question = await self._ask_to_switch(rest, turn, state)
+                        self.conflict = None
+                        if question:
+                            for later in rest:  # every call needs a result in the history
+                                waiting = refusal("LOOP_WAITING_FOR_ANSWER", "Not run: the user must answer first.")
+                                await self._add_tool_message(messages, later, waiting, turn)
+                            break
+                if question:
+                    yield event("text_delta", text=f"\n\n{question}" if answer.strip() else question)
+                    answer += question
+                    await in_thread(store.add_message, self.conversation_id, turn, "assistant", question)
+                    break
                 if stopped:
                     note = (f"I stopped after {self.max_steps} tool steps for this message. "
                             "Please tell me what to do next, or ask in smaller steps.")
@@ -277,6 +319,8 @@ class Agent:
             refused.add(key)
             if not str(outcome.code).startswith("LOOP_"):
                 tool_errors.append(outcome.data)
+            if call.name == "add_to_cart" and outcome.code == "DIFFERENT_RESTAURANT":
+                self.conflict, self.conflict_restaurant = args, outcome.data.get("dish_restaurant_id")
         elif call.name in CART_RESULT_TOOLS and call.name != "view_cart":
             # The cart changed, so a dish refused as a substitute may now be a welcome extra.
             refused.difference_update({k for k in refused if k.startswith("add_to_cart")})
@@ -293,6 +337,46 @@ class Agent:
             cart = await self.toolbox.call("view_cart", {})  # not a step: the UI only needs the empty cart
             if not cart.is_error:
                 yield event("cart", **cart.data)
+
+    def _asks_to_clear(self, cart: list[str]) -> bool:
+        """The message itself asks to remove every dish ("clear the cart"). A plain yes says nothing by itself."""
+        message = self.user_texts[-1]
+        return not is_clear_yes(message) and len(removable(message, cart, last_reply=self.last_reply)) == len(cart)
+
+    async def _ask_to_switch(self, rest: list[ToolCall], turn: int, state: dict[str, Any]) -> str:
+        """The question that ends the turn, or "" if the user's message already asked to clear the whole cart.
+        The dishes wait in the state: the refused one, and the ones that the model wanted to add after it."""
+        cart = await self.toolbox.call("view_cart", {})  # not a step
+        if cart.is_error or not cart.data["items"]:
+            return ""
+        items = cart.data["items"]
+        if self._asks_to_clear([i["name"] for i in items]):
+            return ""
+        adds = [self.conflict]
+        for call in rest:
+            try:
+                args = json.loads(call.arguments or "{}")
+            except ValueError:
+                continue
+            if call.name == "add_to_cart" and isinstance(args, dict) and args.get("dish_id") in self.dish_names \
+                    and self._check_substitute(args, state) is None:
+                adds.append(args)
+        state["switch_pending"] = {"turn": turn, "adds": adds, "restaurant_id": self.conflict_restaurant,
+                                   "cart": [i["dish_id"] for i in items]}
+        names = [self.dish_names.get(str(a.get("dish_id")), "the new dish") for a in adds]
+        return switch_question(self.language, cart.data, list(dict.fromkeys(names)))
+
+    async def _switch_restaurant(self, switch: dict[str, Any], turn: int) -> Completion:
+        """After the yes: clear_cart and the waiting dishes, as if the model had called them."""
+        calls = [("add_to_cart", args) for args in switch["adds"]]
+        cart = await self.toolbox.call("view_cart", {})  # not a step. The UI or a friend can change the cart too.
+        if not cart.is_error and cart.data["items"] and cart.data["restaurant_id"] != switch["restaurant_id"]:
+            # A dish that the question did not name is not cleared: add_to_cart is refused, and Genie asks again.
+            if {i["dish_id"] for i in cart.data["items"]} <= set(switch["cart"]):
+                self.may_clear = True
+                calls.insert(0, ("clear_cart", {}))
+        return Completion("", [ToolCall(f"switch_{turn}_{n}", name, json.dumps(args)) for n, (name, args) in enumerate(calls)],
+                          "app", "switch", 0, 0, 0)
 
     def _check_place_order(self, args: dict[str, Any], turn: int, state: dict[str, Any]) -> ToolOutcome | None:
         cid = args.get("confirmation_id")
@@ -352,6 +436,11 @@ class Agent:
                 return refusal("TOOL_ERROR", "Nothing was changed: the cart could not be read. Try again later.")
         if name == "add_to_cart" or not self.cart_before:
             return None
+        if name == "clear_cart" and self.may_clear is not None:
+            if self.may_clear:
+                self.may_clear = False
+                return None
+            return refusal("LOOP_REMOVAL_NOT_CLEAR", "Not run: the old cart was already cleared, and the new dish is in the cart.")
         items, dish_id = self.cart_before, args.get("dish_id")
         if name == "clear_cart":
             wanted = set(items)

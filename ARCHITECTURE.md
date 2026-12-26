@@ -288,6 +288,8 @@ The loop checks what the model does, not only what the prompt asks:
 - A different dish is not added in place of a named dish before the user agrees. "You choose" agrees only to a dish that Genie's last reply named (`unoffered_choice` in `checks.py`).
 - A dish is removed or reduced, and the cart is cleared, only if the user clearly asked for it (see below).
 - An answer with a price that no tool returned is taken back, with one retry.
+- A dish from another restaurant than the cart ends the turn with a fixed question that names the cart. After a clear yes in the next message, the loop itself clears the cart and adds the dish before the model runs. So this yes cannot place an older preview of the old cart. Without a yes the cart stays.
+- The reply language (English, Hinglish or Hindi script) comes from the user's words (`language.py`). Dish names do not count, and a short yes or no keeps the earlier language. The model gets it as an instruction with every turn.
 - Tool results reach the model inside data blocks.
 
 **Removals.** The model sends only a dish id, so the MCP server cannot see that "remove the raita" became a removal of the biryani. `backend/app/agent/removals.py` compares the user's words with the cart before `remove_from_cart`, `clear_cart` or a lower quantity:
@@ -300,7 +302,7 @@ The loop checks what the model does, not only what the prompt asks:
 
 The check looks at the dish, not at the amount. Unusual wording costs one more message.
 
-The other behaviour (one clarifying question, reply language, no invented names, Hinglish number words as quantities, and `place_order` after a yes with no new preview) is in the prompt only.
+The other behaviour (one clarifying question, no invented names, Hinglish number words as quantities, and `place_order` after a yes with no new preview) is in the prompt only.
 
 **Past orders.** For "my usual" and "same as last time", the system prompt ends with a `<past_orders>` block: the last 5 orders of this user that are not cancelled, with restaurant, dish ids, names and quantities. It has no prices, no address and no names of friends. The block is marked as data, and `<` is escaped, so a name cannot close it. Without orders there is no block. The block gives only ids: Genie must add the dishes with the normal tools, so the allergen, diet, open and preview rules and the clear yes apply as always. No MCP tool was added for this.
 

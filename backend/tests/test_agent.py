@@ -860,3 +860,158 @@ def test_the_address_goes_to_the_ui_and_never_to_the_model(http, user):
     with SessionLocal() as session:
         rows = session.scalars(select(ChatMessage).where(ChatMessage.conversation_id == cid)).all()
     assert rows and not any("SECRET" in row.content for row in rows)
+
+
+# ---------- a dish from another restaurant than the cart ----------
+
+SWITCH = "Do you want me to clear the cart and add "
+
+
+def start_switch(http, h, llm, message="I want a new order, chow mein please", cid=None):
+    """The cart has a biryani from another restaurant, and the model tries to add CHINESE (R003)."""
+    use_llms(llm)
+    events = chat(http, h, message, cid)
+    return events, conversation_id(events)
+
+
+def add_new():
+    return use(("add_to_cart", {"dish_id": CHINESE}))
+
+
+def names_of(*dish_ids):
+    with SessionLocal() as session:
+        return [session.get(Dish, d).name for d in dish_ids]
+
+
+@pytest.fixture
+def no_substitute_check(monkeypatch):
+    """These tests are about the restaurants, not about which dish the words name."""
+    monkeypatch.setattr("app.agent.loop.unagreed_substitute", lambda *_: None)
+
+
+@pytest.mark.usefixtures("no_substitute_check")
+def test_another_restaurant_ends_the_turn_with_one_question(http, user):
+    h = user()
+    old = cart_with_biryani(http, h)
+    llm = ScriptedLLM("fake-a", [use(("add_to_cart", {"dish_id": CHINESE}), ("clear_cart", {}), ("preview_order", {}))])
+    events, cid = start_switch(http, h, llm)
+    old_name, new_name = names_of(old, CHINESE)
+    place_name = http.get("/api/cart", headers=h).json()["restaurant_name"]
+    assert text(events) == (f"Your cart has 2 x {old_name} from {place_name}. One order can use only one restaurant. "
+                            f"{SWITCH}{new_name}?")
+    assert results(events) == [("add_to_cart", "DIFFERENT_RESTAURANT")] and len(llm.seen) == 1  # the model is not asked again
+    assert cart_items(http, h) == [(old, 2)]
+    saved = http.get(f"/api/chat/conversations/{cid}", headers=h).json()["messages"]
+    assert [m["code"] for m in saved if m["role"] == "tool"] == [
+        "DIFFERENT_RESTAURANT", "LOOP_WAITING_FOR_ANSWER", "LOOP_WAITING_FOR_ANSWER"]
+
+
+@pytest.mark.usefixtures("no_substitute_check")
+@pytest.mark.parametrize("yes", ["yes", "haan", "हाँ", "ok yes please"])
+def test_yes_clears_the_cart_and_adds_the_new_dish(http, user, yes):
+    h = user()
+    cart_with_biryani(http, h)
+    llm = ScriptedLLM("fake-a", [add_new(), use(("clear_cart", {})), say("Added. Shall I show the preview?")])
+    _, cid = start_switch(http, h, llm)
+    events = chat(http, h, yes, cid)
+    # the loop makes the first two calls; the model cannot clear the new dish after them
+    assert results(events) == [("clear_cart", None), ("add_to_cart", None), ("clear_cart", "LOOP_REMOVAL_NOT_CLEAR")]
+    assert cart_items(http, h) == [(CHINESE, 1)]
+    assert last_tool_data(llm.seen[1], "add_to_cart")["items"][0]["dish_id"] == CHINESE
+
+
+@pytest.mark.usefixtures("no_substitute_check")
+def test_every_dish_that_waited_is_added_after_the_yes(http, user):
+    h = user()
+    cart_with_biryani(http, h)
+    llm = ScriptedLLM("fake-a", [
+        use(("add_to_cart", {"dish_id": CHINESE, "qty": 2}), ("add_to_cart", {"dish_id": "D0056"})), say("Added both.")])
+    first, cid = start_switch(http, h, llm)
+    assert all(name in text(first) for name in names_of(CHINESE, "D0056"))
+    chat(http, h, "yes", cid)
+    assert cart_items(http, h) == [(CHINESE, 2), ("D0056", 1)]
+
+
+@pytest.mark.usefixtures("no_substitute_check")
+@pytest.mark.parametrize("answer", ["no", "nahi", "नहीं", "no, keep it", "what is in my cart?"])
+def test_without_a_yes_the_cart_stays(http, user, answer):
+    h = user()
+    old = cart_with_biryani(http, h)
+    llm = ScriptedLLM("fake-a", [add_new(), use(("clear_cart", {})), say("Your cart is the same.")])
+    _, cid = start_switch(http, h, llm)
+    assert results(chat(http, h, answer, cid)) == [("clear_cart", "LOOP_REMOVAL_NOT_CLEAR")]
+    assert cart_items(http, h) == [(old, 2)]
+    assert "Keep the cart" in llm.seen[1][0]["content"] and "Keep the cart" not in llm.seen[0][0]["content"]
+
+
+@pytest.mark.usefixtures("no_substitute_check")
+def test_a_yes_to_the_question_never_places_the_old_order(http, user):
+    h = user()
+    cart_with_biryani(http, h, 1)
+    llm = ScriptedLLM("fake-a", [use(("preview_order", {})), say("Order it?"), add_new(), place(), say("The cart changed.")])
+    use_llms(llm)
+    cid = conversation_id(chat(http, h, "show me the preview"))
+    start_switch(http, h, llm, cid=cid)
+    events = chat(http, h, "yes", cid)
+    assert results(events) == [("clear_cart", None), ("add_to_cart", None), ("place_order", "CONFIRMATION_VOIDED")]
+    assert orders(http, h) == [] and cart_items(http, h) == [(CHINESE, 1)]
+
+
+@pytest.mark.usefixtures("no_substitute_check")
+def test_a_yes_does_not_clear_a_dish_that_the_question_did_not_name(http, user):
+    h = user()
+    old = cart_with_biryani(http, h, 1)
+    llm = ScriptedLLM("fake-a", [add_new()])
+    _, cid = start_switch(http, h, llm)
+    with SessionLocal() as session:
+        restaurant = session.get(Dish, old).restaurant_id
+        other = session.scalars(select(Dish.id).where(Dish.restaurant_id == restaurant, Dish.id != old)).first()
+    assert http.post("/api/cart/items", headers=h, json={"dish_id": other, "qty": 1}).status_code == 200
+    again = chat(http, h, "yes", cid)
+    assert results(again) == [("add_to_cart", "DIFFERENT_RESTAURANT")] and names_of(other)[0] in text(again)
+    assert len(cart_items(http, h)) == 2
+    use_llms(ScriptedLLM("fake-a", [say("Done.")]))
+    chat(http, h, "yes", cid)
+    assert cart_items(http, h) == [(CHINESE, 1)]
+
+
+@pytest.mark.usefixtures("no_substitute_check")
+def test_a_yes_later_in_the_chat_does_not_clear_the_cart(http, user):
+    h = user()
+    old = cart_with_biryani(http, h)
+    _, cid = start_switch(http, h, llm := ScriptedLLM("fake-a", [add_new(), say("OK."), say("Yes to what?")]))
+    chat(http, h, "no", cid)
+    assert results(chat(http, h, "yes", cid)) == [] and cart_items(http, h) == [(old, 2)] and len(llm.seen) == 3
+
+
+@pytest.mark.usefixtures("no_substitute_check")
+def test_a_message_that_already_asks_to_clear_is_not_asked_again(http, user):
+    h = user()
+    cart_with_biryani(http, h)
+    llm = ScriptedLLM("fake-a", [add_new(), use(("clear_cart", {})), add_new(), say("Added.")])
+    events, _ = start_switch(http, h, llm, "clear the cart and add chow mein")
+    assert SWITCH not in text(events) and cart_items(http, h) == [(CHINESE, 1)]
+
+
+@pytest.mark.usefixtures("no_substitute_check")
+@pytest.mark.parametrize("message,part", [
+    ("naya order chahiye, noodles mangwa do", "Kya main cart khali karke"), ("मुझे नूडल्स चाहिए", "क्या मैं कार्ट खाली करके"),
+])
+def test_the_question_is_in_the_language_of_the_user(http, user, message, part):
+    h = user()
+    cart_with_biryani(http, h)
+    events, _ = start_switch(http, h, ScriptedLLM("fake-a", [add_new()]), message)
+    assert part in text(events)
+
+
+# ---------- reply language ----------
+
+def test_the_model_gets_the_reply_language_with_every_turn(http, user):
+    h = user()
+    llm = ScriptedLLM("fake-a", [], default=say("OK"))
+    use_llms(llm)
+    cid = None
+    for message in ("mujhe kuch teekha chahiye", "yes", "add one paneer dish and jeera rice", "no", "मुझे डोसा चाहिए"):
+        cid = conversation_id(chat(http, h, message, cid))
+    told = [seen[0]["content"].split("Reply language for this turn, found by the app: ")[1].split()[0].strip(".:") for seen in llm.seen]
+    assert told == ["Hinglish", "Hinglish", "English", "English", "Hindi"]

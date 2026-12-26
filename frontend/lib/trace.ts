@@ -18,6 +18,7 @@ const NOTES: Record<string, TraceNote> = {
   LOOP_UNKNOWN_CONFIRMATION: stop("Waiting for an order preview"),
   LOOP_REMOVAL_NOT_CLEAR: stop("Waiting for you to say what to remove"),
   LOOP_SUBSTITUTE_NOT_AGREED: stop("Waiting for you to agree to a different dish"),
+  LOOP_WAITING_FOR_ANSWER: stop("Waiting for your answer"),
   CONFIRMATION_NOT_FOUND: stop("A new order preview is needed"),
   CONFIRMATION_EXPIRED: stop("The preview expired: a new one is needed"),
   CONFIRMATION_USED: stop("This preview was already used"),
