@@ -262,6 +262,8 @@ If the profile has no address, `delivery_address` is `null` and a warning asks f
 
 ETA is the longest preparation time in the order plus travel time. Travel is the straight line from the centre of the user's city to the restaurant at 20 km/h.
 
+The search uses another estimate: the average preparation time of all dishes of the restaurant plus the same travel time. The `max_eta` filter of `search_restaurants` uses it. So a restaurant can pass a 30 minute search, and the preview of an order with a slow dish can show more than 30 minutes. The preview shows this real ETA before the yes, but does not warn that it is above the limit. The next improvement is a per-dish ETA in `get_menu`.
+
 ### What the server does not know
 
 The server cannot see the user. It can prove that a preview came before the order, but not that a person said yes. An outside agent can call `preview_order` and `place_order` one after the other, and can send `extra_confirm: true` without a question.
